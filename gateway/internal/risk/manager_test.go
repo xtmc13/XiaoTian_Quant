@@ -164,6 +164,30 @@ func TestPositionLimitZeroEquity(t *testing.T) {
 	assertNoErr(t, check(ctx), "zero equity should skip")
 }
 
+// 合约单按保证金口径（名义/杠杆）校验：10x 下名义价值虽大，但占用保证金
+// 不应被现货口径的名义敞口限额误杀。
+func TestPositionLimitContractMarginBasisPass(t *testing.T) {
+	check := PositionLimit(50.0)
+	ctx := defaultCtx()
+	ctx.MarketType = model.MarketSwap
+	ctx.Leverage = 10
+	ctx.OrderPrice = 60000.0
+	ctx.OrderQuantity = 1.0 // 名义 60000，保证金 6000
+	ctx.TotalEquity = 100000.0
+	assertNoErr(t, check(ctx), "contract margin 6% should pass on margin basis")
+}
+
+func TestPositionLimitContractMarginBasisExceeded(t *testing.T) {
+	check := PositionLimit(50.0)
+	ctx := defaultCtx()
+	ctx.MarketType = model.MarketSwap
+	ctx.Leverage = 10
+	ctx.OrderPrice = 71.63
+	ctx.OrderQuantity = 0.13885 // 名义 ≈9.95，保证金 ≈0.995
+	ctx.TotalEquity = 1.43      // 保证金占权益 ≈69.6%
+	assertErr(t, check(ctx), "contract margin 69.6% should fail")
+}
+
 /* ── NetExposure Tests ───────────────────────────────────────── */
 
 func TestNetExposureNormal(t *testing.T) {

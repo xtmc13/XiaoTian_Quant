@@ -72,12 +72,16 @@ export function CreateStrategyPage() {
   const form = useStrategyCreateForm(
     market,
     () => navigate('/bots'),
-    editId && editingItem
+    // editId 来自 URL，首渲染即传入：hook 从第一帧就处于编辑模式（关闭服务端
+    // 默认参数叠加、不做快捷指标预选），避免首渲染先按“创建模式”跑一遍默认
+    // 初始化、异步回填到达后再被创建态 effect 覆盖。initialType/initialConfig
+    // 在详情加载后补齐。
+    editId
       ? {
           editId,
           // 列表/详情接口归一化后策略类型在 type/strategy_name 字段
           // （strategy_type 恒为空——曾导致编辑页回退 cra_spot 显示错表单）。
-          initialType: editingItem.strategy_type ?? editingItem.type,
+          initialType: editingItem?.strategy_type ?? editingItem?.type,
           initialConfig: editConfig,
         }
       : urlType || urlIndicator
@@ -105,6 +109,11 @@ export function CreateStrategyPage() {
     // L12：保证金模式回填真实值（config_json 优先，顶层列兜底；缺省全仓）。
     const mm = (cfg.margin_mode ?? (editingItem as { margin_mode?: string }).margin_mode) as string | undefined
     if (mm === 'isolated' || mm === 'cross') form.setMarginMode(mm)
+    // 执行模式回填：与 StrategyCreateModal 同口径，仅 live 保留实盘，其余归模拟盘。
+    // 漏填会让表单默认 paper，编辑保存时把已上线的实盘策略压回模拟盘。
+    const em = ((editingItem.execution_mode ??
+      (editingItem as { mode?: string }).mode) as string | undefined)?.toLowerCase()
+    form.setExecutionMode(em === 'live' ? 'live' : 'paper')
     form.setCraParams(apiPayloadToCraParams(cfg))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId, editingItem])

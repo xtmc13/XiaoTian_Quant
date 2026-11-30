@@ -117,6 +117,57 @@ describe('CreateStrategyPage 编辑回填（L12 margin_mode）', () => {
     expect(screen.getByText('全仓').className).not.toContain('text-quant-gold')
   })
 
+  it('首载编辑：名称/交易对/周期/交易所/首单额度全部回填（不回落默认值）', async () => {
+    vi.mocked(strategyApi.get).mockResolvedValue({
+      id: 'e7c3111f',
+      name: '实盘测试',
+      symbol: 'SOLUSDT',
+      timeframe: '15m',
+      market_type: 'swap',
+      execution_mode: 'live',
+      strategy_type: 'cra_contract',
+      type: 'cra_contract',
+      config_json: JSON.stringify({
+        first_order_amount: 1,
+        selected_exchanges: ['binance'],
+        margin_mode: 'cross',
+        leverage: 10,
+      }),
+    } as never)
+
+    renderPage('?market=contract&id=e7c3111f')
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('输入策略名称') as HTMLInputElement).value).toBe('实盘测试')
+    })
+    expect((screen.getByPlaceholderText('BTCUSDT') as HTMLInputElement).value).toBe('SOLUSDT')
+    expect((screen.getByTestId('timeframe-select') as HTMLSelectElement).value).toBe('15m')
+    // 交易所选择按钮展示已回填的交易所键
+    expect(screen.getByText(/binance/)).toBeTruthy()
+    // 首单额度回填为记录值 1，不是本地默认 10
+    const amountLabel = screen.getByText('首单额度 (USDT)')
+    const amountInput = amountLabel.parentElement?.querySelector('input') as HTMLInputElement
+    expect(amountInput.value).toBe('1')
+  })
+
+  it('编辑实盘策略：回填后执行模式选中实盘（不再默认模拟盘）', async () => {    vi.mocked(strategyApi.get).mockResolvedValue({
+      id: 'edit-em-1',
+      name: '实盘策略',
+      symbol: 'BTCUSDT',
+      market_type: 'swap',
+      execution_mode: 'live',
+      strategy_type: 'cra_contract',
+      config_json: JSON.stringify({ market_type: 'swap', leverage: 10 }),
+    } as never)
+
+    renderPage('?market=contract&id=edit-em-1')
+    // 选中实盘后才展示红色实盘风险提示条；回填漏执行模式时默认模拟盘、无此条。
+    await waitFor(() => {
+      expect(
+        screen.getByText(/实盘模式将使用真实资金下单/)
+      ).toBeTruthy()
+    })
+  })
+
   it('编辑无 margin_mode 的旧记录：默认全仓选中', async () => {
     vi.mocked(strategyApi.get).mockResolvedValue({
       id: 'edit-mm-2',
@@ -279,6 +330,36 @@ describe('CreateStrategyPage 策略身份说明条（壳 + 指标组合语义）
     expect(config.indicator_params).toMatchObject({ ema_cross: { fast: 12, slow: 26, period: 'close' } })
     // 引擎兼容键同步（顺势 EMA 门槛承载双均线类指标）
     expect(config.open_trend_ema_enabled).toBe(true)
+  })
+
+  it('合约基础信息步：切到双向后提交，payload 方向=dual、position_side=BOTH', async () => {
+    const create = vi.fn().mockResolvedValue({ id: 'new2' })
+    vi.mocked(useStrategyDataModule.useStrategyData).mockReturnValue({
+      create,
+    } as unknown as ReturnType<typeof useStrategyDataModule.useStrategyData>)
+    vi.mocked(configApi.exchangesConfigured).mockResolvedValue({
+      binance: { enabled: true, has_credentials: true, testnet: false, futures: true },
+    })
+    renderCreate('/create?market=contract&type=cra_contract')
+    // 基础信息步与参数步各有一组方向按钮（绑定同一 craParams.direction）
+    await waitFor(() => expect(screen.getAllByText('双向').length).toBe(2))
+    fireEvent.change(screen.getByPlaceholderText('输入策略名称'), { target: { value: '双向策略' } })
+    fireEvent.click(screen.getByText('点击选择'))
+    await waitFor(() => expect(screen.getByText('Binance')).toBeTruthy())
+    fireEvent.click(screen.getByText('Binance'))
+    fireEvent.click(screen.getByText('确认选择'))
+    pickTimeframeIfNeeded()
+    // 点基础信息步（DOM 序第一组）的「双向」
+    fireEvent.click(screen.getAllByText('双向')[0])
+    expect(screen.getAllByText('双向')[0].className).toContain('text-quant-gold')
+    fireEvent.click(screen.getAllByRole('button', { name: '保存策略' })[0])
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    const payload = create.mock.calls[0][0] as Record<string, unknown>
+    expect(payload.direction).toBe('dual')
+    expect(payload.trade_direction).toBe('dual')
+    const config = JSON.parse(payload.config_json as string) as Record<string, unknown>
+    expect(config.direction).toBe('dual')
+    expect(config.position_side).toBe('BOTH')
   })
 })
 

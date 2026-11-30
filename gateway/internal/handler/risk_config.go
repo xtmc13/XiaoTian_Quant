@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/xiaotian-quant/gateway/internal/config"
 	"github.com/xiaotian-quant/gateway/internal/risk"
 	"github.com/xiaotian-quant/gateway/internal/store"
 )
@@ -84,6 +85,16 @@ func UpdateRiskConfig(c *gin.Context) {
 	risk.SetProfitProtectionEnabled(body.ProfitProtectionEnabled)
 	risk.SetIndicatorFailOpen(body.IndicatorFailOpen)
 	risk.SetOnlineOrderLimit(body.OnlineOrderLimit)
+
+	// 同步内存全局配置：其它读取 config.Get().Risk 的链路与风控链保持一致；
+	// 持久化由上方 SaveRiskSection 落盘，启动时 applyPersistedRisk 覆盖回填。
+	gc := config.Get()
+	gc.Risk.MaxConcurrentOrders = body.MaxConcurrentOrders
+	gc.Risk.PositionLimit = body.PositionLimitPct
+	gc.Risk.ProfitProtectionEnabled = body.ProfitProtectionEnabled
+	gc.Risk.OnlineOrderLimit = body.OnlineOrderLimit
+	failOpen := body.IndicatorFailOpen
+	gc.Risk.IndicatorFailOpen = &failOpen
 
 	c.JSON(http.StatusOK, body)
 }

@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/xiaotian-quant/gateway/internal/adapter"
 	"github.com/xiaotian-quant/gateway/internal/ai"
 	"github.com/xiaotian-quant/gateway/internal/aigate"
@@ -91,6 +93,21 @@ func Get() *Context {
 	return instance
 }
 
+// applyPersistedRisk 把 store 层持久化的 risk 段（runtime/config.yaml，由
+// PUT /api/risk/config 写入）覆盖到启动配置上，确保运行时调整的风控值跨
+// 重启保留；store 段缺省的键保留 config/config.yaml 模板默认值。
+func applyPersistedRisk(cfg *config.Config) {
+	sec := store.LoadRiskSection()
+	if len(sec) == 0 {
+		return
+	}
+	b, err := yaml.Marshal(sec)
+	if err != nil {
+		return
+	}
+	_ = yaml.Unmarshal(b, &cfg.Risk)
+}
+
 // Init initializes all services in the proper order.
 func (ctx *Context) Init(cfg *config.Config) error {
 	ctx.mu.Lock()
@@ -124,6 +141,7 @@ func (ctx *Context) Init(cfg *config.Config) error {
 		ctx.Logger.Info("Database initialized")
 	}
 	store.LoadConfig()
+	applyPersistedRisk(cfg)
 	store.LoadStrategyConfigs()
 
 	// 3. Event Bus (10000 buffer, 4 workers)

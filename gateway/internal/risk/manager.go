@@ -237,6 +237,9 @@ func ConcurrentOrders(maxCount int) CheckFn {
 }
 
 // PositionLimit checks that no single position exceeds a percentage of equity.
+// 合约（swap）单按占用保证金口径比较：保证金 = 名义价值 / 杠杆；现货按名义
+// 价值口径。若按名义价值校验杠杆单，10x 仓位会把敞口放大 10 倍，被现货
+// 口径的仓位上限误杀（2026-11-30 实盘 SOLUSDT 10x 首单被拒 699% 案）。
 func PositionLimit(maxPct float64) CheckFn {
 	if maxPct <= 0 {
 		maxPct = 50.0
@@ -245,7 +248,16 @@ func PositionLimit(maxPct float64) CheckFn {
 		if ctx.TotalEquity <= 0 {
 			return nil
 		}
-		exposure := ctx.OrderPrice * ctx.OrderQuantity / ctx.TotalEquity * 100
+		notional := ctx.OrderPrice * ctx.OrderQuantity
+		if ctx.MarketType == model.MarketSwap && ctx.Leverage > 0 {
+			margin := notional / ctx.Leverage
+			exposure := margin / ctx.TotalEquity * 100
+			if exposure > maxPct {
+				return fmt.Errorf("contract margin exposure %.1f%% exceeds limit %.1f%%", exposure, maxPct)
+			}
+			return nil
+		}
+		exposure := notional / ctx.TotalEquity * 100
 		if exposure > maxPct {
 			return fmt.Errorf("position exposure %.1f%% exceeds limit %.1f%%", exposure, maxPct)
 		}

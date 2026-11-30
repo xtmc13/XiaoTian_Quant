@@ -363,6 +363,9 @@ export function useStrategyCreateForm(
   // 值之上套用档案（与 setStrategyType 联动一致）；编辑回填由页面 effect 直填
   // 在本 effect 之后执行，天然覆盖。
   useEffect(() => {
+    // 编辑模式：基础信息与 CRA 参数由页面回填 effect 直填，本 effect 不得在
+    // 类型/市场依赖后续变化时把名称、交易对、交易所、首单额度重置为默认值。
+    if (editId) return
     const defaults = createDefaultCRAParams(market)
     const profile = market === 'spot' ? SPOT_TYPE_PROFILES[strategyType] : undefined
     setName('')
@@ -863,6 +866,33 @@ export function StrategyCreateFormSections({
                       {m.label}
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+            {/* 交易方向（仅合约）：与参数步方向控件绑定同一状态。
+                long=只做多、short=只做空、dual=双向（每循环按短期趋势选边）。 */}
+            {market === 'contract' && (
+              <div>
+                <label className="text-[11px] text-muted-foreground mb-1.5 block">交易方向</label>
+                <div className="flex gap-1 rounded-lg border border-quant-border overflow-hidden">
+                  {(['long', 'short', 'dual'] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setCraParams((prev) => ({ ...prev, direction: d }))}
+                      className={cn(
+                        'flex-1 py-2 text-xs font-medium transition-colors',
+                        craParams.direction === d
+                          ? 'bg-quant-gold/10 text-quant-gold'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {d === 'long' ? '多' : d === 'short' ? '空' : '双向'}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[10px] text-muted-foreground mt-1">
+                  双向：每个循环按 EMA20 短期趋势选边，站上只验金叉做多、跌破只验死叉做空
                 </div>
               </div>
             )}
