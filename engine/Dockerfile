@@ -11,7 +11,7 @@
 # ── Stage 0: Rust builder ────────────────────────────────────────────────
 FROM rust:1-alpine AS builder
 
-RUN apk add --no-cache git musl-dev
+RUN apk add --no-cache git musl-dev protobuf protobuf-dev
 
 # musl 默认静态链接(crt-static)，关闭以输出可在 alpine 运行时加载的二进制。
 ENV RUSTFLAGS="-C target-feature=-crt-static"
@@ -43,7 +43,7 @@ RUN set -e; \
 FROM alpine:3.21
 
 # busybox-extras 提供 nc，用于 gRPC 端口健康探测。
-RUN apk add --no-cache ca-certificates tzdata busybox-extras \
+RUN apk add --no-cache ca-certificates tzdata busybox-extras libgcc \
     && addgroup -g 1000 xiaotian \
     && adduser -u 1000 -G xiaotian -s /bin/sh -D xiaotian
 
@@ -58,6 +58,6 @@ ENV MATCHING_BIND=0.0.0.0:50051
 EXPOSE 50051
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD nc -z localhost 50051 || exit 1
+  CMD nc -z 127.0.0.1 50051 || exit 1
 
 ENTRYPOINT ["./matching-server"]
