@@ -23,9 +23,13 @@ import (
 //   POSTGRES_HOST / PORT / USER / PASSWORD / DB_NAME
 //   DB_POOL_MIN / DB_POOL_MAX / DB_CONN_MAX_LIFETIME (分钟)
 
-// resolveDSN 解析 PostgreSQL 连接串。优先 DATABASE_URL；否则用 POSTGRES_* 拼装。
+// resolveDSN 解析 PostgreSQL 连接串。优先 DATABASE_URL；回退 TEST_DATABASE_URL
+// （测试用例直接调 InitDB 时也能拿到测试库）；最后用 POSTGRES_* 拼装。
 func resolveDSN() (string, error) {
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		return dsn, nil
+	}
+	if dsn := os.Getenv("TEST_DATABASE_URL"); dsn != "" {
 		return dsn, nil
 	}
 

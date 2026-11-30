@@ -216,6 +216,14 @@ func (r *Runner) ResumeRunningBots(list []*store.GridBotRecord) {
 		}
 		if err := r.StartBot(rec, price); err != nil {
 			log.Printf("grid runner: resume bot %s failed: %v", rec.ID, err)
+			// 启动失败属不可自动恢复（现价偏离区间 / 状态损坏 / 引擎创建失败）：
+			// 把持久态从 running 收口为 stopped，避免悬挂记录每轮重试刷错日志、
+			// 停止按钮被"内存未运行"判 409 卡死。行情临时缺失已在上方 continue。
+			if uerr := r.repo.UpdateStatus(rec.ID, "stopped"); uerr != nil {
+				log.Printf("grid runner: bot %s revert status to stopped failed: %v", rec.ID, uerr)
+			} else {
+				rec.Status = "stopped"
+			}
 		}
 	}
 }

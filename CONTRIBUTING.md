@@ -55,8 +55,8 @@ cd xiaotian-quant
 cp .env.example .env
 # Edit .env with your values
 
-# 3. Build Rust matching engine
-cd engine && cargo build --release && cd ..
+# 3. Build Rust matching-server (独立 gRPC 撮合进程，可选；未启动时 Go 网关回退内置纯 Go 引擎)
+cd engine && cargo build --release --bin matching-server && cd ..
 
 # 4. Build Go gateway
 cd gateway && go mod download && go run ./cmd/server/
@@ -67,7 +67,7 @@ cd gateway && go mod download && go run ./cmd/server/
 ```
 xiaotian_quant/
 ├── gateway/           # Go backend (core business logic)
-├── engine/            # Rust matching engine (high-performance)
+├── engine/            # Rust matching-server (独立 gRPC 撮合进程)
 ├── web/               # React 19 frontend (SPA)
 ├── sandbox/           # Python ML/indicator sandbox
 ├── docs/              # Documentation (MkDocs)
@@ -109,7 +109,7 @@ go test ./internal/... -race -count=1
 - Follow `rustfmt` formatting
 - Use `clippy` for lints: `cargo clippy -- -D warnings`
 - Document public APIs with `///` doc comments
-- Add tests for matching logic and FFI
+- Add tests for matching logic and the gRPC service/trade events
 
 ```bash
 # Check

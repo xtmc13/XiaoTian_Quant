@@ -28,7 +28,23 @@ export interface StrategyItem {
   initial_capital?: number
   current_equity?: number
   total_pnl?: number
+  realized_pnl?: number
+  unrealized_pnl?: number
   total_pnl_percent?: number
+  /** 策略级占用保证金（合约=名义/杠杆；现货=投入本金）。 */
+  margin?: number
+  /** 当前持仓名义价值（数量 × 均价）。 */
+  notional?: number
+  /** 成交账本逐笔双边计提的手续费合计（paper 口径真实值）。 */
+  total_fees?: number
+  /** 资金费；paper 未结算，真实为 0。 */
+  funding_fee?: number
+  /** 维持保证金率（contract_defaults 配置默认，非交易所账户实时值）。 */
+  maintenance_margin_rate?: number
+  /** 按配置 mmr + 账本均价/杠杆推算的强平价，非账户实时值。 */
+  liquidation_price?: number
+  /** 上述费用与风控字段的来源/口径说明，由 gateway 透出。 */
+  risk_data_source?: string
   leverage?: number
   timeframe?: string
   trade_direction?: 'long' | 'short' | 'both' | 'dual'
@@ -45,6 +61,7 @@ export interface StrategyItem {
   take_profit_ratio?: number
   profit_callback?: number
   take_profit_method?: string
+  tp_mode?: 'static' | 'moving' | string
   open_indicator?: string
   add_position_indicator?: string
   waterfall_protection?: number
@@ -207,6 +224,7 @@ export interface BacktestRequest {
   trend_indicator?: boolean
   trend_timeframe?: string
   take_profit_method?: string
+  tp_mode?: 'static' | 'moving' | string
   reverse_take_profit?: boolean
   reverse_stop_loss?: boolean
   follow_trend?: boolean
@@ -277,6 +295,9 @@ export interface StrategyRuntimeStatus {
   /** H4：在途平仓形态（仅在途时透出）：tail/head_tail/reverse_tp/reverse_sl/
       burn_dual/burn_global/manual_reduce/manual_close。 */
   pending_close_kind?: string
+  /** 本轮持仓首笔成交时刻（Unix 毫秒）：CRA 引擎在仓时透出，聚合重建/
+      重启恢复无逐笔时刻则无此键（前端「在仓时长」显示「—」，不编时长）。 */
+  position_open_time?: number
 }
 
 /** GET /strategies/configs/:id/runtime 响应体。 */

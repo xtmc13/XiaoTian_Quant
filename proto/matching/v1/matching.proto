@@ -1,0 +1,159 @@
+syntax = "proto3";
+
+// XiaoTianQuant 撮合内核独立服务契约。
+//
+// 后端 Go（网关/账户/业务）经 gRPC 调用独立部署的 Rust 撮合进程；
+// 本契约对齐现有 Rust FFI / Go 纯 Go 引擎的 JSON 结果口径，字段名保持一致，
+// 避免两端做第二套状态/方向映射。
+//
+// 方向与类型口径（沿用字符串，与 FFI JSON 一致）：
+//   side:       "buy" | "sell"
+//   order_type: "limit" | "market"
+//   status:     "NEW" | "PARTIALLY_FILLED" | "FILLED" | "CANCELLED" | "REJECTED"
+
+package matching.v1;
+
+option go_package = "github.com/xiaotian-quant/gateway/internal/adapter/matchingpb;matchingpb";
+
+// MatchingEngine 按 symbol 维度维护独立订单簿；一个撮合进程可承载多个交易对。
+service MatchingEngine {
+  // 创建某 symbol 的撮合引擎（幂等：已存在则返回确认）。
+  rpc CreateEngine(CreateEngineRequest) returns (EngineAck);
+  // 销毁某 symbol 的撮合引擎并丢弃其订单簿。
+  rpc DestroyEngine(DestroyEngineRequest) returns (Empty);
+
+  // 提交限价/市价单，立即撮合，返回成交结果、本轮 trades 与双方 fills。
+  rpc SubmitOrder(SubmitOrderRequest) returns (SubmitOrderResponse);
+  // 撤销引擎内挂单；订单不存在视为可容忍（重启后登记簿丢失路径）。
+  rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
+
+  // 订单簿快照（盘口深度）。
+  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
+  // 累计成交笔数。
+  rpc TradeCount(SymbolRequest) returns (TradeCountResponse);
+  // 最近成交记录（按 limit 取末尾若干条）。
+  rpc GetTrades(TradesRequest) returns (TradesResponse);
+
+  // 订阅成交回写事件流（服务端流）：maker 挂单被后续对手单成交时，
+  // 撮合进程主动推送 FillEvent，Go 端据此把累计成交/VWAP 回写 OMS。
+  // 语义对齐内存引擎的 OnFill 回调；重复/乱序事件由 OMS 端幂等收敛。
+  rpc SubscribeFillEvents(SymbolRequest) returns (stream FillEvent);
+}
+
+// ── 生命周期 ──────────────────────────────────────────────────────
+
+message CreateEngineRequest {
+  string symbol = 1;
+}
+
+message DestroyEngineRequest {
+  string symbol = 1;
+}
+
+message EngineAck {
+  string symbol = 1;
+  string status = 2;
+}
+
+message Empty {}
+
+message SymbolRequest {
+  string symbol = 1;
+}
+
+// ── 下单 ───────────────────────────────────────────────────────────
+
+message SubmitOrderRequest {
+  string symbol       = 1;
+  string side         = 2; // buy | sell
+  string order_type   = 3; // limit | market
+  double price        = 4; // market 单可为 0
+  double quantity     = 5;
+  uint64 user_id      = 6; // 0 = 模拟做市商，豁免资金校验
+  optional double available_base  = 7; // 可用 base 持仓（可选资金校验）
+  optional double available_quote = 8; // 可用 quote 余额（可选资金校验）
+}
+
+message Trade {
+  uint64 id             = 1;
+  uint64 buy_order_id   = 2;
+  uint64 sell_order_id  = 3;
+  double price          = 4;
+  double quantity       = 5;
+  uint64 timestamp      = 6; // 纳秒 Unix 时间戳
+}
+
+message Fill {
+  uint64 order_id  = 1;
+  double filled_qty = 2; // 累计成交量
+  double avg_price  = 3; // 累计 VWAP 均价
+}
+
+message SubmitOrderResponse {
+  string    status      = 1; // NEW | PARTIALLY_FILLED | FILLED | CANCELLED | REJECTED
+  uint64    order_id    = 2;
+  string    side        = 3;
+  string    order_type  = 4;
+  double    price       = 5;
+  double    quantity    = 6;
+  double    filled      = 7;
+  repeated Trade trades = 8;
+  repeated Fill fills   = 9;
+  // 业务/校验错误信息；非空表示本次下单被拒绝（对应 FFI JSON 的 error 字段）。
+  string    error       = 10;
+}
+
+// ── 撤单 ──────────────────────────────────────────────────────────
+
+message CancelOrderRequest {
+  string symbol    = 1;
+  uint64 order_id  = 2;
+}
+
+message CancelOrderResponse {
+  bool   ok    = 1;
+  string error = 2;
+}
+
+// ── 快照 / 查询 ──────────────────────────────────────────────────
+
+message Level {
+  double price    = 1;
+  double quantity = 2;
+}
+
+message SnapshotRequest {
+  string symbol = 1;
+  int32  depth  = 2;
+}
+
+message SnapshotResponse {
+  string        symbol    = 1;
+  double        best_bid  = 2;
+  double        best_ask  = 3;
+  double        spread    = 4;
+  repeated Level bids    = 5;
+  repeated Level asks     = 6;
+}
+
+message TradeCountResponse {
+  uint64 count = 1;
+}
+
+message TradesRequest {
+  string symbol = 1;
+  int32  limit  = 2;
+}
+
+message TradesResponse {
+  repeated Trade trades = 1;
+}
+
+// ── 成交回写事件 ─────────────────────────────────────────────────
+
+message FillEvent {
+  string symbol     = 1;
+  uint64 order_id   = 2;
+  double filled_qty  = 3;
+  double avg_price   = 4;
+}

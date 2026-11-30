@@ -347,6 +347,11 @@ func main() {
 	// 模拟做市单（userID=0）与未配置组合账本时自动豁免（+Inf）。
 	if appCtx.MatchingService != nil {
 		appCtx.MatchingService.SetBalanceProvider(portfolioBalanceProvider{})
+		// 撮合簿重启恢复：OMS 内存回填后，把本地 paper 限价活动单重新挂进撮合簿并恢复
+		// 登记簿。须在资金校验注入之后，重建单同样走余额/持仓校验。
+		if n := appCtx.MatchingService.RestoreActiveOrders(); n > 0 {
+			log.Printf("[matching] 重启恢复 %d 个 paper 限价挂单到撮合簿", n)
+		}
 	}
 
 	// ── Agent MCP 工具上下文注入一次：真实单例（撮合/组合/策略引擎）装配，

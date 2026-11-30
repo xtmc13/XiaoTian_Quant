@@ -57,21 +57,32 @@ function renderPage() {
 }
 
 describe('策略管理页互通入口', () => {
-  it('行内编辑按钮跳创建表单编辑模式（swap 映射 contract）', async () => {
+  it('弹窗内编辑按钮跳创建表单编辑模式（swap 映射 contract）', async () => {
     renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /cra_contract/ }))
     fireEvent.click(await screen.findByRole('button', { name: '编辑 合约趋势' }))
     expect(screen.getByTestId('loc').textContent).toBe('/create?market=contract&id=s1')
   })
 
   it('现货项编辑 market=spot', async () => {
     renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /smart_money/ }))
     fireEvent.click(await screen.findByRole('button', { name: '编辑 现货观察' }))
     expect(screen.getByTestId('loc').textContent).toBe('/create?market=spot&id=s2')
   })
 
   it('状态徽标点击直达机器人中心对应卡片（?bot=id）', async () => {
     renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /cra_contract/ }))
     fireEvent.click(await screen.findByRole('button', { name: '在机器人中心查看 合约趋势' }))
     expect(screen.getByTestId('loc').textContent).toBe('/bots?bot=s1')
+  })
+
+  it('点击分类头弹出该分类使用清单：列出同类实例机器人', async () => {
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /cra_contract/ }))
+    expect(await screen.findByText(/使用同一策略的机器人/)).toBeTruthy()
+    // 清单列出该分类下的实例
+    expect(screen.getByText('合约趋势')).toBeTruthy()
   })
 })

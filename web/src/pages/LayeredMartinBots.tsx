@@ -38,6 +38,7 @@ export function LayeredMartinBots() {
   const [creating, setCreating] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [actionId, setActionId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 
   const { data: bots = [], isLoading } = useQuery({
     queryKey: ['layered-martin-bots'],
@@ -60,6 +61,45 @@ export function LayeredMartinBots() {
     }
   }
 
+  /* ── 多选批量操作（点卡片空白选中，按钮区隔离不触发） ── */
+  const toggleSelect = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  const selectedBots = bots.filter((b) => selectedIds.has(b.id))
+  const allSelected = bots.length > 0 && bots.every((b) => selectedIds.has(b.id))
+  const toggleSelectAll = () =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (allSelected) bots.forEach((b) => next.delete(b.id))
+      else bots.forEach((b) => next.add(b.id))
+      return next
+    })
+  const batchAction = async (kind: 'start' | 'stop' | 'delete') => {
+    const targets = selectedBots
+    if (targets.length === 0) return
+    if (kind === 'delete' && !confirm(`确定删除选中的 ${targets.length} 个机器人？`)) return
+    let ok = 0
+    let fail = 0
+    for (const bot of targets) {
+      try {
+        if (kind === 'start') await layeredMartinApi.start(bot.id)
+        else if (kind === 'stop') await layeredMartinApi.stop(bot.id)
+        else await layeredMartinApi.remove(bot.id)
+        ok++
+      } catch {
+        fail++
+      }
+    }
+    await invalidate()
+    const label = kind === 'start' ? '启动' : kind === 'stop' ? '停止' : '删除'
+    toast(fail === 0 ? 'success' : 'warning', `${label}完成：成功 ${ok}${fail ? `，失败 ${fail}` : ''}`)
+    setSelectedIds(new Set())
+  }
+
   return (
     <div className="h-full overflow-y-auto p-5">
       <div className="mx-auto max-w-[1600px] space-y-5">
@@ -74,7 +114,46 @@ export function LayeredMartinBots() {
           </Button>
         </div>
 
-        <SectionCard title="机器人列表" headerAction={<span className="text-xs text-[#8a8a8a]">{bots.length} 个</span>}>
+        <SectionCard
+          title="机器人列表"
+          headerAction={
+            <div className="flex items-center gap-3 flex-wrap">
+              <button
+                onClick={toggleSelectAll}
+                className={cn(
+                  'flex items-center gap-1.5 text-xs transition-colors',
+                  allSelected ? 'text-quant-gold font-semibold' : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {allSelected ? '取消全选' : '全选'}
+              </button>
+              {selectedBots.length > 0 && (
+                <>
+                  <span className="text-xs text-muted-foreground">已选 {selectedBots.length}</span>
+                  <button
+                    onClick={() => batchAction('start')}
+                    className="px-2.5 py-1 rounded bg-quant-bg border border-quant-border text-[11px] text-muted-foreground hover:text-foreground hover:border-quant-gold/30 transition-colors"
+                  >
+                    启动
+                  </button>
+                  <button
+                    onClick={() => batchAction('stop')}
+                    className="px-2.5 py-1 rounded bg-quant-bg border border-quant-border text-[11px] text-muted-foreground hover:text-foreground hover:border-quant-gold/30 transition-colors"
+                  >
+                    停止
+                  </button>
+                  <button
+                    onClick={() => batchAction('delete')}
+                    className="px-2.5 py-1 rounded bg-quant-bg border border-quant-red/30 text-[11px] text-quant-red hover:bg-quant-red/10 transition-colors"
+                  >
+                    删除
+                  </button>
+                </>
+              )}
+              <span className="text-xs text-[#8a8a8a]">{bots.length} 个</span>
+            </div>
+          }
+        >
           {isLoading ? (
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -95,12 +174,15 @@ export function LayeredMartinBots() {
                 const st = statusText(bot)
                 const isLoadingAction = actionId === bot.id
                 const runningGroups = bot.groups.filter((g) => (g.status === 'running' || (g.layer ?? 0) > 0) && g.status !== 'finished').length
+                const selected = selectedIds.has(bot.id)
                 return (
                   <div
                     key={bot.id}
+                    onClick={() => toggleSelect(bot.id)}
                     className={cn(
-                      'bg-quant-card border border-quant-border rounded-xl p-3 transition-all hover:border-quant-gold/20',
-                      !bot.is_running && bot.status !== 'running' && 'opacity-80'
+                      'bg-quant-card border rounded-xl p-3 transition-all cursor-pointer',
+                      selected ? 'border-quant-gold/60' : 'border-quant-border hover:border-quant-gold/20',
+                      !bot.is_running && bot.status !== 'running' && !selected && 'opacity-80'
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -126,7 +208,7 @@ export function LayeredMartinBots() {
                     <div className="text-[10px] text-muted-foreground mt-1">
                       活跃组 {runningGroups}/{bot.groups.length} · 成交 {bot.total_trades} 笔
                     </div>
-                    <div className="flex gap-1 mt-2">
+                    <div className="flex gap-1 mt-2" onClick={(e) => e.stopPropagation()}>
                       {bot.is_running || bot.status === 'running' ? (
                         <button
                           className="flex-1 py-1 rounded bg-quant-bg border border-quant-border text-[11px] text-muted-foreground hover:text-foreground hover:border-quant-gold/30 transition-colors disabled:opacity-50"

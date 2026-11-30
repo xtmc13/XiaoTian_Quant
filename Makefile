@@ -65,8 +65,6 @@ build-web:
 
 build-go:
 	@echo "🔨 构建 Go 后端..."
-	@find gateway/spa -mindepth 1 -maxdepth 1 -not -name '*.go' -exec rm -rf {} + 2>/dev/null || true
-	@cp -r web/dist/* gateway/spa/ 2>/dev/null || true
 ifeq ($(OS),windows)
 	@cd gateway && CGO_ENABLED=0 go build \
 		-ldflags="-s -w -X main.version=$(VERSION) -X main.buildTime=$(shell date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -119,7 +117,6 @@ endif
 clean:
 	@echo "🧹 清理构建产物..."
 	@rm -rf web/dist
-	@rm -rf gateway/spa/*
 	@rm -f dist/gateway dist/gateway.exe
 	@rm -f gateway/gateway-server gateway/gateway-server.exe
 	@rm -rf web/node_modules/.cache
@@ -176,9 +173,10 @@ dev-strategy:
 	@cd sandbox/strategy_engine && python3 -m uvicorn main:app --host 0.0.0.0 --port 8003 --reload
 
 # ── Test ───────────────────────────────────────────────────────
+# Go 包共享同一测试 PG 库：-p 1 串行执行包，避免并行 TRUNCATE 互删业务数据/撞唯一键。
 test:
 	@echo "🧪 运行测试..."
-	@cd gateway && go test ./...
+	@cd gateway && go test ./... -p 1 -count=1
 	@cd web && npm test
 
 lint:

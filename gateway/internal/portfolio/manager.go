@@ -715,6 +715,22 @@ func (m *Manager) GetPositions() []*model.PositionData {
 	return result
 }
 
+// GetLivePositions 返回真实（非 paper）持仓；GetPositions 为展示口径，
+// 保留 paper 持仓供组合页按账户标签区分模拟/真实。
+func (m *Manager) GetLivePositions() []*model.PositionData {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	result := make([]*model.PositionData, 0)
+	for _, pos := range m.positions {
+		if isPaperPosition(pos) {
+			continue
+		}
+		copy_ := *pos
+		result = append(result, &copy_)
+	}
+	return result
+}
+
 // ── Equity & KPIs ──
 
 // TotalEquity calculates the total portfolio equity.
@@ -884,12 +900,25 @@ func (m *Manager) Drawdown() float64 {
 	return dd
 }
 
-// TotalPnL returns the sum of all unrealized PnL across positions.
+// TotalPnL 返回真实（非 paper）持仓的未实现盈亏合计。paper 模拟盘盈亏
+// 单独走 PaperPnL，不混入真实账户口径（2026-11-28，与 TotalEquity 同口径）。
 func (m *Manager) TotalPnL() float64 {
+	return m.pnlByPaper(false)
+}
+
+// PaperPnL 返回 paper 模拟盘持仓的未实现盈亏合计。
+func (m *Manager) PaperPnL() float64 {
+	return m.pnlByPaper(true)
+}
+
+func (m *Manager) pnlByPaper(paper bool) float64 {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	total := 0.0
 	for _, pos := range m.positions {
+		if isPaperPosition(pos) != paper {
+			continue
+		}
 		total += pos.UnrealizedPnL
 	}
 	return total

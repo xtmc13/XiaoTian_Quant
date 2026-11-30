@@ -568,6 +568,24 @@ func (ctx *Context) wireOrderManager() {
 				if apiKey != "" && secret != "" {
 					binance := adapter.NewBinanceAdapter(apiKey, secret, false)
 					if ord.MarketType == model.MarketSwap {
+						// 开仓单先把交易所侧的杠杆/保证金模式对齐策略配置；平仓/减仓单
+						// 沿用持仓既有设置（币安在有持仓时不允许改保证金模式）。
+						if !ord.ClosePosition {
+							lev := int(ord.Leverage)
+							if lev < 1 {
+								lev = 1
+							}
+							if err := binance.SetLeverage(ord.Symbol, lev); err != nil {
+								return nil, fmt.Errorf("设置合约杠杆失败 %s@%dx: %w", ord.Symbol, lev, err)
+							}
+							mm := "CROSSED"
+							if ord.MarginMode == model.MarginIsolated {
+								mm = "ISOLATED"
+							}
+							if err := binance.SetMarginMode(ord.Symbol, mm); err != nil {
+								return nil, fmt.Errorf("设置保证金模式失败 %s@%s: %w", ord.Symbol, mm, err)
+							}
+						}
 						result, err = binance.PlaceFuturesOrder(ord.Symbol, string(ord.Side), string(ord.OrderType), ord.Price, ord.Quantity, ord.Leverage, string(ord.PositionSide), clientOID)
 					} else {
 						result, err = binance.PlaceOrder(ord.Symbol, string(ord.Side), string(ord.OrderType), ord.Price, ord.Quantity, clientOID)
@@ -741,6 +759,9 @@ func (ctx *Context) wireOrderManager() {
 				Side:      strings.ToUpper(string(ord.Side)),
 				Timestamp: ord.UpdatedAt,
 			})
+			recordPaperTrade(ord)
+			syncPaperPositions(ord)
+			recordPaperLedger(ord)
 		}
 		if ord.Status == model.StatusFilled {
 			ctx.updatePortfolioFromFill(ord)
@@ -1618,12 +1639,14 @@ func (ctx *Context) buildPortfolioSnapshot(req *order.Request) risk.PortfolioSna
 	equity := pm.TotalEquity()
 	exposure := pm.NetExposure()
 	posCount := pm.LivePositionCount()
+	dailyPnL := pm.TotalPnL()
 	if isPaperExchangeName(req.Exchange) {
 		if pe := pm.PaperEquity(); pe > 0 {
 			equity = pe
 			exposure = pm.PaperNetExposureAgainst(pe)
 			posCount = pm.PaperPositionCount()
 		}
+		dailyPnL = pm.PaperPnL()
 	}
 	return risk.PortfolioSnapshot{
 		UserID:        int64(req.UserID),
@@ -1631,7 +1654,7 @@ func (ctx *Context) buildPortfolioSnapshot(req *order.Request) risk.PortfolioSna
 		Available:     pm.AvailableBalance(),
 		MarginUsed:    pm.MarginUsed(),
 		ExposurePct:   exposure,
-		DailyPnL:      pm.TotalPnL(),
+		DailyPnL:      dailyPnL,
 		PositionCount: posCount,
 	}
 }
@@ -2164,13 +2187,71 @@ func (ctx *Context) resolveExchange(symbol string) string {
 	return "paper"
 }
 
+// placeCloseOrder 下平仓单。平仓属于收尾动作：若被 per-symbol 风控限频拦截，
+// 冷却未过直接放弃会留下无主仓位（违背删除策略联动平仓口径），因此等待一个
+// 最小间隔后重试一次；非限频错误原样上抛，交由既有 closeEmitted 重试/兜底链路。
+func (ctx *Context) placeCloseOrder(req *order.Request) (*model.OrderData, error) {
+	om := order.GetOrderManager()
+	ord, err := om.PlaceOrder(req)
+	if err == nil || !isOrderRateLimitErr(err) {
+		return ord, err
+	}
+	interval := 500
+	if ctx.RiskManager != nil {
+		if cfg := ctx.RiskManager.Config(); cfg.MinOrderIntervalMs > 0 {
+			interval = cfg.MinOrderIntervalMs
+		}
+	}
+	if ctx.Logger != nil {
+		ctx.Logger.Warn("平仓单撞限频，等待后重试", "symbol", req.Symbol, "wait_ms", interval)
+	}
+	time.Sleep(time.Duration(interval) * time.Millisecond)
+	return om.PlaceOrder(req)
+}
+
+// isOrderRateLimitErr 识别风控 per-symbol 最小间隔（限频）拦截错误。
+func isOrderRateLimitErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "rate limit") || strings.Contains(msg, "between orders")
+}
+
+// signalRunsOnPaper 判定信号所属策略是否跑在 paper 账户上：execution_mode 非
+// live 一律强制 paper（与 applyStrategyExecConfig / closeMirroredPositions 同口径），
+// 否则看解析出的交易所是否 paper。paper 场景下平仓以策略账本为准，live 仍以
+// 交易所净仓为准。
+func (ctx *Context) signalRunsOnPaper(signal model.Signal) bool {
+	if cfg := findStrategyConfigForSignal(signal); cfg != nil {
+		if em, _ := cfg["execution_mode"].(string); em != "live" {
+			return true
+		}
+	}
+	return isPaperExchangeName(ctx.resolveExchange(signal.Symbol))
+}
+
 // closePositionFromSignal closes the opposite position when a CLOSE signal is received.
 // 平仓属降风险动作：整条路径不经 signalLiveGate 实盘总闸（与入场单分开），
 // 总闸关闭/未解锁时也必须能退出仓位，防止故障锁死持仓。
 func (ctx *Context) closePositionFromSignal(signal model.Signal) {
-	acct := ctx.PortfolioManager.GetAccount("default")
+	var acct *model.AccountData
+	if ctx.PortfolioManager != nil {
+		acct = ctx.PortfolioManager.GetAccount("default")
+	}
+	// paper 是"账户级单本净持仓账"（一个 symbol 只有一个净头寸），本地组合镜像
+	// 记的是这个账户的净仓，不是某个策略自己的仓：同一 paper 账户上若同时有
+	// 两个策略持有同 symbol 的反向仓位，镜像只会留下轧差后的那一侧。
+	// 所以 paper 场景下策略账本有净持仓时必须以账本为准（镜像只在账本为 0 时
+	// 兜底），否则会拿 A 策略的减仓/清仓信号去平 B 策略的腿——2026-11-28 实测：
+	// 临时验证策略持多 0.042427、账户净头寸是另一策略的 7.082 空单，"减仓 50%"
+	// 被下成了 BUY+SHORT 买回空单（方向与数量全错）。live 保持原行为：
+	// 交易所侧净仓才是真值，不能只按账本平。
+	ledgerNet, _, ledgerErr := store.NetFilledByStrategy(signal.Strategy, signal.Symbol)
+	useLedgerFirst := ledgerErr == nil && ledgerNet != 0 && ctx.signalRunsOnPaper(signal)
+
 	closedAny := false
-	if acct != nil {
+	if !useLedgerFirst && acct != nil {
 		closedAny = ctx.closeMirroredPositions(signal, acct)
 	}
 	if closedAny {
@@ -2185,7 +2266,8 @@ func (ctx *Context) closePositionFromSignal(signal model.Signal) {
 	// 净持仓时只平 signal.Qty，剩余仓位续存；否则全平（历史行为）。
 	// H1 片（2026-10-09）：净额带符号——净空（<0，重启恢复的 swap 空单）按
 	// BUY 买回平仓，与净多 SELL 对称（此前 qty>0 才处理，空单 CLOSE 空转）。
-	if net, _, err := store.NetFilledByStrategy(signal.Strategy, signal.Symbol); err == nil && net != 0 {
+	if ledgerErr == nil && ledgerNet != 0 {
+		net := ledgerNet
 		closeSide := model.SideSell
 		absNet := net
 		if net < 0 {
@@ -2197,7 +2279,7 @@ func (ctx *Context) closePositionFromSignal(signal model.Signal) {
 		if partial {
 			closeQty = signal.Qty
 		}
-		ctx.Logger.Info("Close from strategy ledger (no mirrored position)",
+		ctx.Logger.Info("Close from strategy ledger",
 			"strategy", signal.Strategy, "symbol", signal.Symbol, "qty", closeQty, "side", closeSide, "partial", partial)
 		req := &order.Request{
 			Symbol:    signal.Symbol,
@@ -2233,6 +2315,14 @@ func (ctx *Context) closePositionFromSignal(signal model.Signal) {
 		if isPaperExchangeName(req.Exchange) {
 			pe := paper.GetPaperExchange()
 			var backing float64
+			// 账户级净头寸与策略账本反向 → 该 symbol 上的仓属于别的策略
+			// （paper 单本净账轧差），反向下单等于替别人开仓，直接跳过并留痕。
+			if acctNet := pe.NetPositionQuantity(req.Symbol); (closeSide == model.SideSell && acctNet < 0) || (closeSide == model.SideBuy && acctNet > 0) {
+				ctx.Logger.Warn("Ledger close skipped: paper account net position is opposite side",
+					"strategy", signal.Strategy, "symbol", signal.Symbol,
+					"ledger_qty", net, "account_net", acctNet, "side", closeSide)
+				return
+			}
 			if closeSide == model.SideSell {
 				base, _ := parseSymbolPair(req.Symbol)
 				backing = pe.FreeBalance(base)
@@ -2262,7 +2352,7 @@ func (ctx *Context) closePositionFromSignal(signal model.Signal) {
 				req.Quantity = closeQty
 			}
 		}
-		if ord, err := order.GetOrderManager().PlaceOrder(req); err != nil {
+		if ord, err := ctx.placeCloseOrder(req); err != nil {
 			ctx.Logger.Warn("Ledger close order failed",
 				"strategy", signal.Strategy, "symbol", signal.Symbol, "error", err.Error())
 		} else {
@@ -2271,7 +2361,7 @@ func (ctx *Context) closePositionFromSignal(signal model.Signal) {
 	}
 }
 
-// closeMirroredPositions 按本地组合镜像平仓（原 closePositionFromSignal 主路径）。
+// closeMirroredPositions 按本地组合镜像平仓（原 closePositionFromSignal 主路径；paper 场景已降级为兜底，见上）。
 func (ctx *Context) closeMirroredPositions(signal model.Signal, acct *model.AccountData) bool {
 	closed := false
 	exchange := ctx.resolveExchange(signal.Symbol)
@@ -2317,7 +2407,7 @@ func (ctx *Context) closeMirroredPositions(signal model.Signal, acct *model.Acco
 			// 操控信号带 ":manual:" 中缀（见 clientOIDForSignal）。
 			ClientOID: clientOIDForSignal(signal),
 		}
-		ord, err := order.GetOrderManager().PlaceOrder(req)
+		ord, err := ctx.placeCloseOrder(req)
 		if err != nil {
 			ctx.Logger.Warn("Close position order failed", "symbol", signal.Symbol, "side", side, "error", err.Error())
 			continue

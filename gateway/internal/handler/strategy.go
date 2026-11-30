@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -1094,6 +1095,11 @@ func DeleteStrategyConfig(c *gin.Context) {
 	if !requireOwner(c, getInt64Of(item, "user_id")) {
 		return
 	}
+	// 与批量删除对齐：先停引擎实例、释放多周期 feed 与订阅，再删配置，避免
+	// 运行期残留已删策略的 goroutine / feed 订阅。
+	stopStrategyInEngine(id)
+	// 撤销该策略名下未成交 paper 挂单、平掉模拟盘净持仓（不留无主仓位）。
+	releaseStrategyPaperPositions(id, item)
 	if !store.DeleteStrategyConfig(id) {
 		c.JSON(http.StatusNotFound, gin.H{"detail": "not found"})
 		return
@@ -1222,6 +1228,7 @@ func BatchDeleteConfigs(c *gin.Context) {
 			continue
 		}
 		stopStrategyInEngine(sid)
+		releaseStrategyPaperPositions(sid, item)
 		store.DeleteStrategyConfig(sid)
 		deleted++
 	}
@@ -1487,17 +1494,41 @@ func startStrategyInEngine(id string, item map[string]any) error {
 						// 降级为聚合（合成单档），量与背书严格一致。
 						if fills, ferr := store.FilledOrdersByStrategy(id, sym); ferr != nil {
 							log.Printf("[strategy] %s 逐笔成交查询失败（分档重建降级为聚合）: %v", id, ferr)
-						} else if len(fills) > 0 && injectQty >= absNet {
-							list := make([]any, 0, len(fills))
+						} else if len(fills) > 0 {
+							// 本轮持仓起始成交时刻：逐笔升序按账本净量找「由 0 转非 0」
+							// 的那一笔，注入 restored_position_open_time 供 CRA 的「在仓
+							// 时长」重启后按真实成交时刻续算（不拿配置更新时间冒充）。
+							// 该时刻与是否降级为聚合重建无关（账本时刻是真值），故先算先注。
+							netFill := 0.0
+							openTs := 0.0
 							for _, f := range fills {
-								// G1：client_oid ":manual:" 中缀透传手动补仓标记，
-								// 重放恢复 Manual 档（重启后手动单依然不推自动阶梯）。
-								list = append(list, map[string]any{
-									"side": f.Side, "qty": f.Filled, "price": f.AvgFillPrice,
-									"manual": strings.Contains(f.ClientOID, ":manual:"),
-								})
+								prevNet := netFill
+								if strings.EqualFold(f.Side, "BUY") {
+									netFill += f.Filled
+								} else {
+									netFill -= f.Filled
+								}
+								if math.Abs(prevNet) < 1e-9 && math.Abs(netFill) >= 1e-9 {
+									openTs = f.UpdatedAt
+								}
 							}
-							params["restored_fills"] = list
+							if openTs > 0 {
+								params["restored_position_open_time"] = openTs
+							}
+							// 注入量被钳时逐笔之和大于背书，分档重放会超出背书，只注入时刻。
+							if injectQty >= absNet {
+								list := make([]any, 0, len(fills))
+								for _, f := range fills {
+									// G1：client_oid ":manual:" 中缀透传手动补仓标记，
+									// 重放恢复 Manual 档（重启后手动单依然不推自动阶梯）。
+									list = append(list, map[string]any{
+										"side": f.Side, "qty": f.Filled, "price": f.AvgFillPrice,
+										"manual": strings.Contains(f.ClientOID, ":manual:"),
+										"time":   f.UpdatedAt,
+									})
+								}
+								params["restored_fills"] = list
+							}
 						}
 					}
 				}
@@ -1720,6 +1751,22 @@ func stopStrategyInEngine(id string) {
 	}
 	_ = eng.Stop(id)
 	_ = eng.Unregister(id)
+}
+
+// releaseStrategyPaperPositions 停引擎后、删配置前，撤销该策略名下未成交的 paper
+// 挂单并平掉模拟盘净持仓。模拟盘是实盘前准备工作，删除策略不留无主仓位/挂单；
+// 平仓/撤单回报经 OnOrderUpdate 闭包自动回写台账与账本。live 凭证订单不在此联动。
+func releaseStrategyPaperPositions(id string, item map[string]any) {
+	sym := strings.ToUpper(strings.TrimSpace(getString(item, "symbol", "")))
+	if sym == "" {
+		if coin := strings.TrimSpace(getString(item, "coin", "")); coin != "" {
+			sym = strings.ToUpper(coin) + "USDT"
+		}
+	}
+	sym = canonicalEngineSymbol(sym, item)
+	if appCtx := app.Get(); appCtx != nil {
+		appCtx.CloseAndCancelStrategyPositions(id, sym)
+	}
 }
 
 // canonicalEngineSymbol 归一化引擎订阅用的交易对：大写、去分隔符；
@@ -2141,9 +2188,20 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 	// Copy basic fields（strategy_type 直通：历史前端读这个键，归一化曾把它
 	// 改名成 type/strategy_name 导致编辑页回退默认类型、显示错表单——2026-09-30
 	// 用户反馈"点击策略编辑不是对应的策略信息和配置"的根因）
-	for _, k := range []string{"id", "name", "symbol", "status", "leverage", "timeframe", "initial_capital", "current_equity", "total_pnl", "total_pnl_percent", "group_id", "group_name", "indicator_name", "market_type", "margin_mode", "config", "config_json", "bot_type", "trading_config", "strategy_type"} {
+	for _, k := range []string{"id", "name", "symbol", "status", "leverage", "timeframe", "initial_capital", "current_equity", "total_pnl", "realized_pnl", "unrealized_pnl", "total_pnl_percent", "group_id", "group_name", "indicator_name", "market_type", "margin_mode", "config", "config_json", "bot_type", "trading_config", "strategy_type"} {
 		if v, ok := it[k]; ok {
 			result[k] = v
+		}
+	}
+
+	// config_json 内的止盈参数提升到顶层，供前端运行面板按均价/模式计算止盈目标价。
+	if cfg, ok := it["config"].(map[string]any); ok {
+		for _, k := range []string{"tp_mode", "take_profit_method", "take_profit_ratio", "profit_callback", "moving_take_profit_tiers"} {
+			if _, exists := result[k]; !exists {
+				if v, ok := cfg[k]; ok {
+					result[k] = v
+				}
+			}
 		}
 	}
 
@@ -2182,11 +2240,20 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 		}
 	}
 
-	// 模拟盘实例：资金三件套按成交账本实时计算绩效（2026-10-03）。运行期
-	// capital 同步是"名义投入"口径（入场覆盖/平仓归零），收益率与累计盈亏
-	// 因此恒为 0；paper 有 sig: 打标完整账本，按平均成本法补真值——初始资金=
-	// 模拟盘初始本金，当前权益=本金+总盈亏，累计盈亏=已实现+浮动。实盘保持
-	// 9-16 定的名义投入口径不动。
+	// 模拟盘实例：资金三件套按成交账本实时计算绩效，与前端单一持仓快照模型
+	// （web/src/lib/positionMetrics.ts）同口径（2026-11-28 对齐）：
+	//   realized_pnl      = 已平仓扣费后净额（平仓手续费归此）
+	//   unrealized_pnl    = 在仓扣费后净额（开仓手续费摊入此）
+	//   total_pnl         = realized_pnl + unrealized_pnl
+	//   current_equity    = margin + total_pnl
+	//   total_pnl_percent = (current_equity − margin) / margin × 100
+	//   notional          = |净持仓| × 账本均价（不是 × 现价）
+	// 投入基数口径（2026-11-28 用户反馈"5U 保证金 ×100 倍杠杆"）：初始资金/
+	// 当前权益/收益率按本策略占用保证金计，不再用全局模拟账户本金（10 万）做分母。
+	// 合约：保证金 = 持仓名义 / 杠杆；现货：投入即名义本金。margin/notional 一并透出。
+	// 实盘保持 9-16 定的名义投入口径不动。
+	// 另透出 total_fees / funding_fee 与按配置 mmr 推算的强平价、维持保证金率，
+	// 并在 risk_data_source 写明来源；绝不把交易所账户级实时值编造成估算值。
 	if mode := strings.ToLower(getString(it, "execution_mode", getString(it, "mode", ""))); mode == "paper" {
 		if sym := getString(it, "symbol", ""); sym != "" {
 			mark := 0.0
@@ -2197,20 +2264,67 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 			_mt := strings.ToLower(getString(it, "market_type", ""))
 			_cat := strings.ToLower(getString(it, "category", ""))
 			allowShort := _mt == "swap" || _mt == "futures" || _mt == "margin" || _cat == "contract" || _cat == "futures"
-			if _, _, _, _, total, hasTrades := store.StrategyPaperPnL(
-				getString(it, "id", ""), sym, mark, paper.GetPaperExchange().FeeRate(),
-				allowShort); hasTrades {
-				benchmark := 0.0
-				if acc := paper.GetPaperExchange().GetAccount(); acc != nil {
-					benchmark, _ = acc["initial_balance"].(float64)
+			feeRate := paper.GetPaperExchange().FeeRate()
+			// 明细与绩效测试走同一计算核心，避免列表接口另起一套口径。
+			d := store.StrategyPaperPnLBreakdown(getString(it, "id", ""), sym, mark, feeRate, allowShort)
+			lev := getFloat(it, "leverage", 1)
+			if lev <= 0 {
+				lev = 1
+			}
+			absQty := d.NetQty
+			if absQty < 0 {
+				absQty = -absQty
+			}
+			// 持仓名义价值 = |净持仓| × 账本均价（前端 PositionSnapshot 同口径）。
+			notional := absQty * d.AvgCost
+			cfg := map[string]any{}
+			if c, ok := it["config"].(map[string]any); ok {
+				cfg = c
+			}
+			firstOrder := getFloat(cfg, "first_order_amount", 0)
+			if firstOrder <= 0 {
+				firstOrder = getFloat(it, "first_order_amount", 0)
+			}
+			margin := notional
+			if allowShort {
+				margin = notional / lev
+			}
+			if margin <= 0 {
+				margin = firstOrder // 空仓：回退首单额度作为下一轮投入基数
+			}
+			if margin <= 0 {
+				margin = getFloat(it, "initial_capital", 0)
+			}
+			// 无真实投入基数时不写任何绩效字段（前端按「未上报」显示 —），
+			// 不再像旧逻辑那样硬编码 margin=1 造出一个假的权益/收益率。
+			// 无成交时账本各项为 0 也是有效值，一并返回，已实现盈亏不再缺失。
+			if margin > 0 {
+				equity := margin + d.TotalPnl
+				result["initial_capital"] = margin
+				result["current_equity"] = equity
+				result["total_pnl"] = d.TotalPnl
+				result["realized_pnl"] = d.Realized
+				result["unrealized_pnl"] = d.Unrealized
+				result["total_pnl_percent"] = (equity - margin) / margin * 100
+				result["margin"] = margin
+				result["notional"] = notional
+				// 费用：成交账本逐笔双边计提的真实值；资金费 paper 未结算按 0。
+				result["total_fees"] = d.TotalFees
+				result["funding_fee"] = d.FundingFee
+				// 强平价/维持保证金率仅对有持仓的合约策略按配置 mmr 推算；
+				// 现货无强平概念，账户级实时值也无数据源，一律不返回该键。
+				if allowShort && d.NetQty != 0 && d.AvgCost > 0 {
+					cm := strategy.NewContractManager()
+					side := "long"
+					if d.NetQty < 0 {
+						side = "short"
+					}
+					result["maintenance_margin_rate"] = cm.MaintenanceMarginRate
+					result["liquidation_price"] = cm.CalculateLiquidationPriceWithFees(d.AvgCost, side, lev, feeRate)
+					result["risk_data_source"] = "强平价/维持保证金率按 contract_defaults 配置 mmr + 成交账本均价与杠杆推算，非交易所账户实时值；费用为账本逐笔计提；资金费 paper 未结算按 0"
+				} else {
+					result["risk_data_source"] = "费用为成交账本逐笔双边计提；资金费 paper 未结算按 0；现货或空仓策略无强平价"
 				}
-				if benchmark <= 0 {
-					benchmark = 100000
-				}
-				result["initial_capital"] = benchmark
-				result["current_equity"] = benchmark + total
-				result["total_pnl"] = total
-				result["total_pnl_percent"] = total / benchmark * 100
 			}
 		}
 	}

@@ -104,30 +104,28 @@ func InitDB() error {
 		return fmt.Errorf("migration: %w", err)
 	}
 
-	// Ensure default admin user with a random password (printed to logs on first boot)
-	var count int
-	if err := db.QueryRow("SELECT COUNT(*) FROM xt_users WHERE username='admin'").Scan(&count); err != nil {
-		return fmt.Errorf("failed to check admin user: %w", err)
+	// Ensure default admin user with a random password (printed to logs on first boot).
+	// ON CONFLICT 幂等：并发初始化/重复 InitDB 不会撞 username 唯一键；仅首次
+	// 真正插入时打印临时密码并置强制改密标记。
+	adminPass := randomHex(8)
+	adminHash := HashPassword(adminPass)
+	adminRes, err := db.Exec(`INSERT INTO xt_users (username, password_hash, nickname, role)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (username) DO NOTHING`, "admin", adminHash, "Admin", "admin")
+	if err != nil {
+		return fmt.Errorf("failed to create admin user: %w", err)
 	}
-	adminCreated := false
-	if count == 0 {
-		adminPass := randomHex(8)
-		hash := HashPassword(adminPass)
-		if _, err := db.Exec("INSERT INTO xt_users (username, password_hash, nickname, role) VALUES ($1, $2, $3, $4)",
-			"admin", hash, "Admin", "admin"); err != nil {
-			return fmt.Errorf("failed to create admin user: %w", err)
-		}
-		adminCreated = true
+	rowsAffected, _ := adminRes.RowsAffected()
+	adminCreated := rowsAffected > 0
+	if adminCreated {
 		fmt.Fprintf(os.Stderr, "\n╔══════════════════════════════════════════════════════════╗\n")
 		fmt.Fprintf(os.Stderr, "║  Default admin created:  username=admin                  ║\n")
 		fmt.Fprintf(os.Stderr, "║  Temporary password:     %s               ║\n", adminPass)
 		fmt.Fprintf(os.Stderr, "║  CHANGE THIS PASSWORD IMMEDIATELY after first login.     ║\n")
 		fmt.Fprintf(os.Stderr, "╚══════════════════════════════════════════════════════════╝\n\n")
-	}
 
-	// A3.4: 初始管理员首次登录强制改密（must_change_password 列由上面的
-	// SQL 迁移补齐，故只能在 RunMigrations 之后写入）。
-	if adminCreated {
+		// A3.4: 初始管理员首次登录强制改密（must_change_password 列由上面的
+		// SQL 迁移补齐，故只能在 RunMigrations 之后写入）。
 		if _, err := db.Exec("UPDATE xt_users SET must_change_password=1 WHERE username='admin'"); err != nil {
 			return fmt.Errorf("failed to flag default admin for password change: %w", err)
 		}

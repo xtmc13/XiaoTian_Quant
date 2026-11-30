@@ -134,17 +134,6 @@ tags:
   - name: user
     description: register user 路由分组（gateway/cmd/server/router.go 或内部包 RegisterRoutes）
 paths:
-  /:
-    get:
-      operationId: handler.Index
-      summary: handler.Index
-      tags:
-        - core
-      responses:
-        "200":
-          description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
-      x-handler: handler.Index
-      x-source: cmd/server/router.go:48
   /api/account/balance:
     get:
       operationId: handler.GetAccountBalance
@@ -10339,39 +10328,6 @@ paths:
           description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
       x-handler: ws.Stats
       x-source: cmd/server/router.go:158
-  /assets/{filepath}:
-    get:
-      operationId: gin.StaticFS
-      summary: gin.StaticFS
-      tags:
-        - core
-      parameters:
-        - name: filepath
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
-      x-handler: gin.StaticFS
-      x-source: cmd/server/router.go:53
-    head:
-      operationId: gin.StaticFS_2
-      summary: gin.StaticFS
-      tags:
-        - core
-      parameters:
-        - name: filepath
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
-      x-handler: gin.StaticFS
-      x-source: cmd/server/router.go:53
   /debug/pprof/{any}:
     get:
       operationId: wrappedGetDebugPprofAny
@@ -10390,28 +10346,6 @@ paths:
           description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
       x-handler: gin.WrapF(http.DefaultServeMux.ServeHTTP)
       x-source: cmd/server/router.go:179
-  /favicon.svg:
-    get:
-      operationId: wrappedGetFaviconSvg
-      summary: spa.ServeRootFile("favicon.svg")
-      tags:
-        - core
-      responses:
-        "200":
-          description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
-      x-handler: spa.ServeRootFile("favicon.svg")
-      x-source: cmd/server/router.go:54
-  /manifest.json:
-    get:
-      operationId: wrappedGetManifestJson
-      summary: spa.ServeRootFile("manifest.json")
-      tags:
-        - core
-      responses:
-        "200":
-          description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
-      x-handler: spa.ServeRootFile("manifest.json")
-      x-source: cmd/server/router.go:55
   /metrics:
     get:
       operationId: inlineGetMetrics
@@ -10428,17 +10362,6 @@ paths:
         }
       x-source: cmd/server/router.go:162
       x-conditional-mount: metrics.Enabled()
-  /sw.js:
-    get:
-      operationId: wrappedGetSwJs
-      summary: spa.ServeRootFile("sw.js")
-      tags:
-        - core
-      responses:
-        "200":
-          description: 成功响应（v1 契约未细化 schema，见 x-handler 对应实现）
-      x-handler: spa.ServeRootFile("sw.js")
-      x-source: cmd/server/router.go:56
   /ws:
     get:
       operationId: handler.WSHandler

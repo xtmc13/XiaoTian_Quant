@@ -532,12 +532,24 @@ func GridBotStop(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !gridBotIsRunning(rec.ID) {
+	switch {
+	case gridBotIsRunning(rec.ID):
+		// 内存中由 Runner 驱动：走优雅停止（退出 tick goroutine + 最终落库）。
+		if err := GridSvc.StopBot(rec.ID, "stopped"); err != nil {
+			gridBotError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	case rec.Status == "running":
+		// 悬挂态：DB 记 running 但进程内未驱动（重启恢复失败，如现价已偏离
+		// 网格区间、状态损坏）。StopBot 对内存无实例本就是 no-op，这里直接
+		// 把持久态收口为 stopped——否则停止按钮被"内存未运行"判 409 卡死，
+		// 卡片长期显示运行中却停不掉。
+		if err := gridBotRepo.UpdateStatus(rec.ID, "stopped"); err != nil {
+			gridBotError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	default:
 		gridBotError(c, http.StatusConflict, "机器人未在运行")
-		return
-	}
-	if err := GridSvc.StopBot(rec.ID, "stopped"); err != nil {
-		gridBotError(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"stopped": true, "id": rec.ID})

@@ -462,6 +462,7 @@ func SeedAIBotCatalog() {
 			 fee_model, fee_percent, monthly_fee, performance_json, config_json,
 			 is_builtin, is_active, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			ON CONFLICT (id) DO NOTHING
 		`, bot["id"], bot["name"], bot["description"], bot["strategy_type"], bot["market_type"], bot["risk_level"],
 			bot["fee_model"], bot["fee_percent"], bot["monthly_fee"], bot["performance_json"], bot["config_json"],
 			1, 1, now, now)
@@ -503,6 +504,7 @@ func SeedAIBotSignalProviders() {
 			 fee_model, fee_percent, monthly_fee, performance_json, config_json,
 			 is_builtin, is_active, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			ON CONFLICT (id) DO NOTHING
 		`, p["id"], p["name"], p["description"], "signal_provider", "spot", p["risk_level"],
 			feeModel, feePercent, p["monthly_fee"], p["performance_json"], p["config_json"],
 			1, 1, now, now)

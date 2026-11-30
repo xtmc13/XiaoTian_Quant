@@ -9,12 +9,17 @@ if ! pgrep -x redis-server >/dev/null 2>&1; then
   redis-server --daemonize yes
 fi
 
+# 启动独立 Rust 撮合服务（gRPC :50051）
+echo "[START] Matching service :50051"
+cd "$DIR/engine"
+./target/release/matching-server &
+MATCH_PID=$!
+
 # 启动后端
 echo "[START] Go Gateway :8080"
 cd "$DIR/gateway"
 export PATH=/usr/local/go/bin:$PATH
-export LD_LIBRARY_PATH="$DIR/engine/target/release:$LD_LIBRARY_PATH"
-export RUST_ENGINE_PATH="$DIR/engine/target/release/libxt_matching.so"
+export MATCHING_ENDPOINT="127.0.0.1:50051"
 export CONFIG_PATH="$DIR/gateway/config.yaml"
 export DATA_DIR="$DIR/gateway/data"
 export REDIS_URL="redis://localhost:6379/0"
@@ -31,5 +36,5 @@ echo "╚═══════════════════════�
 echo ""
 echo "按 Ctrl+C 停止服务"
 
-trap 'kill $GW_PID 2>/dev/null; echo "[STOP] 服务已停止"; exit' INT TERM
+trap 'kill $MATCH_PID $GW_PID 2>/dev/null; echo "[STOP] 服务已停止"; exit' INT TERM
 wait

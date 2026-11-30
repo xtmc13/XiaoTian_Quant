@@ -1,6 +1,6 @@
 # 小田量化 (XiaoTianQuant) 部署运维手册
 
-> **状态说明（2026-11-19）**：本文为 v2.0.0 时期旧版手册，构建说明不再权威。当前生产构建默认启用 Rust CGo 撮合；请按根目录 [DEPLOYMENT.md](../DEPLOYMENT.md) 部署。
+> **状态说明（2026-11-27）**：本文为 v2.0.0 时期旧版手册，构建与部署说明不再权威。撮合内核已拆为独立 Rust gRPC 服务（`matching-server`），网关纯 Go 静态构建并经 `MATCHING_ENDPOINT` 远程接入；请按根目录 [DEPLOYMENT.md](../DEPLOYMENT.md) 部署。
 
 > 版本：v2.0.0  
 > 更新日期：2026-06-06  
@@ -59,7 +59,7 @@
         │                                     │
 ┌───────┴─────────────────────────────────────┘
 │              撮合引擎 (Rust)                 │
-│         xt-matching-engine (cdylib)         │
+│         matching-server (独立 gRPC 进程)    │
 │         price-time priority order book      │
 └─────────────────────────────────────────────┘
 ```
@@ -152,11 +152,11 @@ cd web && pnpm dev
 # Terminal 2: 后端网关
 cd gateway && go run cmd/server/main.go
 
-# Terminal 3: Rust 引擎（仅在需要原生回测时）
-cd engine && cargo build --release
-# 引擎以 cdylib 形式被 Go 通过 cgo 加载，无需单独运行
+# Terminal 3: Rust 撮合服务（独立 gRPC 进程，可选；未启动时网关回退内置纯 Go 引擎）
+cd engine && cargo run --release --bin matching-server
+# 网关经 MATCHING_ENDPOINT=127.0.0.1:50051 接入
 
-# Terminal 4: ML 侧车（可选）
+# Terminal 4: ML 侧车（可选，按需触发；非常驻）
 source ~/.venv/xt-ml/bin/activate
 python gateway/ml/sidecar/main.py
 ```
@@ -225,10 +225,9 @@ cd gateway
 # 开发模式
 go build -o bin/gateway-dev cmd/server/main.go
 
-# 生产模式（静态链接 + 压缩）
-# arm64 目标：GOARCH=arm64（CGO 链接 Rust 引擎时需 aarch64 工具链与对应 libxt_matching.so；
-# 纯 Go 部署可用 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 直接交叉编译）
-CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+# 生产模式（纯 Go 静态链接 + 压缩；撮合由独立 Rust matching-server 经 gRPC 提供）
+# arm64 目标：GOARCH=arm64 直接交叉编译，无需 C 工具链或 Rust 动态库。
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -ldflags="-s -w -X main.version=$(git describe --tags)" \
   -o bin/gateway cmd/server/main.go
 
@@ -688,18 +687,16 @@ cat logs/gateway.log | jq 'select(.path | contains("/ai/"))'
 # config.yaml: ai.providers.deepseek.timeout
 ```
 
-### 9.4 Rust 引擎加载失败
+### 9.4 撮合服务连接失败
 
 ```bash
-# 检查 cgo 编译标志
-cd gateway && go env CGO_ENABLED
-# 应为 1
+# 检查网关是否配置了撮合端点
+echo $MATCHING_ENDPOINT   # 例如 127.0.0.1:50051
 
-# 检查库路径
-export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/opt/xiaotian_quant/engine/target/release
+# 确认 matching-server 进程在监听 50051
+ss -ltnp | grep 50051
 
-# 验证符号表
-nm -D /opt/xiaotian_quant/engine/target/release/libxt_matching.so | grep engine_create
+# 未配置端点或撮合不可达时，网关自动回退内置纯 Go 撮合引擎（日志可见 fallback 提示）。
 ```
 
 ### 9.5 数据库锁定
@@ -744,8 +741,8 @@ go mod download
 # 数据库迁移（如有 schema 变更）
 go run cmd/migrate/main.go
 
-# 编译新版本
-CGO_ENABLED=1 go build -ldflags="-s -w" -o bin/gateway-new cmd/server/main.go
+# 编译新版本（纯 Go 静态构建）
+CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/gateway-new cmd/server/main.go
 
 # 蓝绿部署
 sudo systemctl stop xiaotian-gateway

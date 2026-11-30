@@ -256,7 +256,8 @@ export function BotDetailView({
   onClone: (bot: BotItem) => void
 }) {
   const isRunning = bot.status === 'running'
-  const totalPnl = (bot.unrealized_pnl || 0) + (bot.realized_pnl || 0)
+  // 总盈亏优先取后端账本合计（已实现+浮动−手续费）；缺省时回退分量求和。
+  const totalPnl = bot.total_pnl ?? (bot.unrealized_pnl || 0) + (bot.realized_pnl || 0)
 
   const { data: analytics, isLoading: analyticsLoading } = useQuery({
     queryKey: ['ai-bots', 'analytics', bot.id],

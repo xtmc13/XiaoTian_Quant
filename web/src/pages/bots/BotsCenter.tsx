@@ -16,9 +16,24 @@ import {
 import { cn, formatCurrency } from '@/lib/utils'
 import { gridApi, strategyApi, strategyConfigApi } from '@/lib/api'
 import type { GridBot, GridBotDetail, GridBotPayload, GridLegView } from '@/lib/api'
-import type { StrategyItem } from '@/types'
+import type { StrategyItem, StrategyRuntimeResponse } from '@/types'
 import { RuntimePanel } from '@/components/strategy/RuntimePanel'
 import { StrategyTradeHistory } from '@/components/strategy/StrategyTradeHistory'
+import { usePositionSnapshot } from '@/hooks/usePositionSnapshot'
+import {
+  derivePositionMetrics,
+  deriveTakeProfitPlan,
+  describeConsistency,
+  describePriceSource,
+  fmtDuration,
+  fmtMoney,
+  fmtPnl,
+  fmtPrice,
+  fmtQty,
+  fmtPct,
+  pnlTone,
+  type PositionSnapshot,
+} from '@/lib/positionMetrics'
 import { STRAT_TYPES, INDICATOR_STRAT_SHORTCUTS } from '@/components/strategy/StrategyFormFields'
 import type { BotItem } from '@/hooks/useBotData'
 import { SectionCard } from '@/components/ui/SectionCard'
@@ -82,10 +97,6 @@ function inferKind(s: StrategyItem): BotKind {
 
 function isRunningStatus(status?: string, isRunning?: boolean): boolean {
   return status === 'running' || isRunning === true
-}
-
-function canDetailKind(kind: BotKind): boolean {
-  return kind === 'martin' || kind === 'wallstreet'
 }
 
 /** kind=strategy 来源（策略实例）的类型映射：现货/合约。 */
@@ -306,6 +317,8 @@ const LEVEL1_TEMPLATES: {
 function UnifiedBotCard({
   bot,
   actionLoadingId,
+  selected,
+  onToggleSelect,
   onStart,
   onStop,
   onDelete,
@@ -314,6 +327,8 @@ function UnifiedBotCard({
 }: {
   bot: UnifiedBot
   actionLoadingId: string | null
+  selected: boolean
+  onToggleSelect: (id: string) => void
   onStart: (bot: UnifiedBot) => void
   onStop: (bot: UnifiedBot) => void
   onDelete: (bot: UnifiedBot) => void
@@ -324,9 +339,6 @@ function UnifiedBotCard({
   const meta = KIND_META[bot.kind]
   const isLoading = actionLoadingId === bot.id
   const isLive = bot.strategy?.execution_mode === 'live' || bot.strategy?.mode === 'live'
-  // 策略实例「详情」（RuntimePanel）/ 网格详情（双腿运行状态）始终可用；
-  // 马丁/华尔街详情=编辑（既有行为）。
-  const showDetail = bot.source === 'strategy' || bot.kind === 'grid' || canDetailKind(bot.kind)
   // 行2：类型 pill + 标的 · 周期 · 杠杆（网格显示模式与格数）。
   const timeframe = bot.strategy?.timeframe
   const leverage = bot.strategy?.leverage
@@ -340,7 +352,6 @@ function UnifiedBotCard({
   ]
     .filter(Boolean)
     .join(' · ')
-  const canDetail = !!onEdit && canDetailKind(bot.kind)
 
   const btnCls =
     'flex-1 py-1 rounded bg-quant-bg border border-quant-border text-[11px] text-muted-foreground hover:text-foreground hover:border-quant-gold/30 transition-colors disabled:opacity-50'
@@ -352,14 +363,16 @@ function UnifiedBotCard({
 
   return (
     <div
+      onClick={() => onToggleSelect(bot.id)}
       className={cn(
-        'bg-quant-card border border-quant-border rounded-xl p-3 transition-all hover:border-quant-gold/20',
-        !bot.running && 'opacity-80'
+        'bg-quant-card border rounded-xl p-3 transition-all cursor-pointer',
+        selected ? 'border-quant-gold/60' : 'border-quant-border hover:border-quant-gold/20',
+        !bot.running && !selected && 'opacity-80'
       )}
     >
       {/* 行1：名称 + 实盘/模拟盘徽标 */}
       <div className="flex items-center justify-between gap-2">
-        <span className="font-bold text-xs text-foreground truncate">{bot.name || '未命名'}</span>
+        <span className="font-bold text-xs text-foreground truncate min-w-0">{bot.name || '未命名'}</span>
         {isLive ? (
           <span className="px-1.5 py-0.5 rounded bg-quant-red/15 text-quant-red border border-quant-red/40 text-[10px] font-semibold shrink-0">
             实盘
@@ -387,43 +400,17 @@ function UnifiedBotCard({
         </span>
       </div>
 
-      {/* 行4：操作按钮组（运行中=停止/详情，已停止=启动/删除） */}
-      <div className="flex gap-1 mt-2">
-        {bot.running ? (
-          <>
-            <button className={btnCls} disabled={isLoading} onClick={() => onStop(bot)}>
-              停止
-            </button>
-            {showDetail ? (
-              <button className={btnCls} onClick={openDetail}>
-                详情
-              </button>
-            ) : (
-              <button className={btnCls} onClick={() => onDelete(bot)}>
-                删除
-              </button>
-            )}
-            {bot.source === 'strategy' && (
-              <button className={btnCls} onClick={() => onDelete(bot)}>
-                删除
-              </button>
-            )}
-          </>
-        ) : (
-          <>
-            <button className={btnCls} disabled={isLoading} onClick={() => onStart(bot)}>
-              启动
-            </button>
-            {(bot.source === 'strategy' || bot.kind === 'grid') && (
-              <button className={btnCls} onClick={openDetail}>
-                详情
-              </button>
-            )}
-            <button className={btnCls} onClick={() => onDelete(bot)}>
-              删除
-            </button>
-          </>
-        )}
+      {/* 行4：详情 + 启停 + 删除 */}
+      <div className="flex gap-1 mt-2" onClick={(e) => e.stopPropagation()}>
+        <button className={btnCls} onClick={openDetail}>
+          详情
+        </button>
+        <button className={btnCls} disabled={isLoading} onClick={() => (bot.running ? onStop(bot) : onStart(bot))}>
+          {bot.running ? '停止' : '启动'}
+        </button>
+        <button className={btnCls} onClick={() => onDelete(bot)}>
+          删除
+        </button>
       </div>
     </div>
   )
@@ -636,8 +623,12 @@ export function BotsCenter() {
   const [editingBot, setEditingBot] = useState<UnifiedBot | null>(null)
   // 策略实例「详情」：RuntimePanel 弹层（5s 轮询，复用策略管理页运行面板）。
   const [detailBot, setDetailBot] = useState<UnifiedBot | null>(null)
+  // 资金汇总卡与运行面板共用同一份持仓快照，避免两路数据各自轮询造成时点错位。
+  const detailSnapshot = usePositionSnapshot(detailBot?.strategy ?? null)
   // 网格「详情」：双腿运行状态弹层（A1.3）。
   const [gridDetailBot, setGridDetailBot] = useState<UnifiedBot | null>(null)
+  // 多选批量操作：选中卡片 id 集合。
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 
   /* 数据三源合并：网格 + kind=bot 机器人 + kind=strategy 策略实例 */
   const { data: gridBots = [], isLoading: gridLoading } = useQuery({
@@ -783,6 +774,48 @@ export function BotsCenter() {
     if (editingBot?.id === bot.id) setEditingBot(null)
   }
 
+  /* ── 多选批量操作 ── */
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const selectedBots = unified.filter((b) => selectedIds.has(b.id))
+  const allFilteredSelected = filtered.length > 0 && filtered.every((b) => selectedIds.has(b.id))
+  const toggleSelectAll = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (allFilteredSelected) filtered.forEach((b) => next.delete(b.id))
+      else filtered.forEach((b) => next.add(b.id))
+      return next
+    })
+  }
+  const batchAction = async (kind: 'start' | 'stop' | 'delete') => {
+    const targets = selectedBots
+    if (targets.length === 0) return
+    if (kind === 'delete' && !confirm(`确定删除选中的 ${targets.length} 个机器人？`)) return
+    let ok = 0
+    let fail = 0
+    for (const bot of targets) {
+      try {
+        if (kind === 'start') await (bot.kind === 'grid' ? gridApi.start(bot.id) : strategyApi.start(bot.id))
+        else if (kind === 'stop') await (bot.kind === 'grid' ? gridApi.stop(bot.id) : strategyApi.stop(bot.id))
+        else await (bot.kind === 'grid' ? gridApi.remove(bot.id) : strategyApi.delete(bot.id))
+        ok++
+      } catch {
+        fail++
+      }
+    }
+    await queryClient.invalidateQueries({ queryKey: ['grid-bots'] })
+    await queryClient.invalidateQueries({ queryKey: ['strategies'] })
+    const label = kind === 'start' ? '启动' : kind === 'stop' ? '停止' : '删除'
+    toast(fail === 0 ? 'success' : 'warning', `${label}完成：成功 ${ok}${fail ? `，失败 ${fail}` : ''}`)
+    setSelectedIds(new Set())
+  }
+
   const isLoading = gridLoading || strategyLoading || strategyItemsLoading
 
   const FILTER_OPTIONS: { key: TypeFilter; label: string }[] = [
@@ -925,7 +958,46 @@ export function BotsCenter() {
         </div>
 
         {/* 卡片网格 */}
-        <SectionCard title="机器人列表" headerAction={<span className="text-xs text-[#8a8a8a]">{filtered.length} 个</span>}>
+        <SectionCard
+          title="机器人列表"
+          headerAction={
+            <div className="flex items-center gap-3 flex-wrap">
+              <button
+                onClick={toggleSelectAll}
+                className={cn(
+                  'flex items-center gap-1.5 text-xs transition-colors',
+                  allFilteredSelected ? 'text-quant-gold font-semibold' : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {allFilteredSelected ? '取消全选' : '全选'}
+              </button>
+              {selectedBots.length > 0 && (
+                <>
+                  <span className="text-xs text-muted-foreground">已选 {selectedBots.length}</span>
+                  <button
+                    onClick={() => batchAction('start')}
+                    className="px-2.5 py-1 rounded bg-quant-bg border border-quant-border text-[11px] text-muted-foreground hover:text-foreground hover:border-quant-gold/30 transition-colors"
+                  >
+                    启动
+                  </button>
+                  <button
+                    onClick={() => batchAction('stop')}
+                    className="px-2.5 py-1 rounded bg-quant-bg border border-quant-border text-[11px] text-muted-foreground hover:text-foreground hover:border-quant-gold/30 transition-colors"
+                  >
+                    停止
+                  </button>
+                  <button
+                    onClick={() => batchAction('delete')}
+                    className="px-2.5 py-1 rounded bg-quant-bg border border-quant-red/30 text-[11px] text-quant-red hover:bg-quant-red/10 transition-colors"
+                  >
+                    删除
+                  </button>
+                </>
+              )}
+              <span className="text-xs text-[#8a8a8a]">{filtered.length} 个</span>
+            </div>
+          }
+        >
           {isLoading ? (
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -947,6 +1019,8 @@ export function BotsCenter() {
                   key={`${bot.kind}-${bot.id}`}
                   bot={bot}
                   actionLoadingId={actionLoadingId}
+                  selected={selectedIds.has(bot.id)}
+                  onToggleSelect={toggleSelect}
                   onStart={handleStart}
                   onStop={handleStop}
                   onDelete={handleDelete}
@@ -1068,8 +1142,18 @@ export function BotsCenter() {
       {/* 策略实例详情：RuntimePanel + 资金三件套（策略管理页价值保留） */}
       {detailBot?.strategy && (        <ModalShell title={detailBot.name} subtitle="实时运行状态" onClose={() => setDetailBot(null)}>
           <div className="space-y-4">
-            <StrategyRuntimeSummary strategy={detailBot.strategy} />
-            <RuntimePanel strategy={detailBot.strategy} />
+            <StrategyRuntimeSummary
+              snapshot={detailSnapshot.snapshot}
+              strategy={detailBot.strategy}
+              runtime={detailSnapshot.runtime}
+              isLoading={detailSnapshot.isLoading}
+            />
+            <RuntimePanel
+              strategy={detailBot.strategy}
+              runtimeData={detailSnapshot.runtime}
+              /* 止盈三卡已在持仓面板「止盈」分区展示（同一份数据），此处不再重复 */
+              showTakeProfitStats={false}
+            />
             <StrategyTradeHistory strategy={detailBot.strategy} />
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-quant-border">
               <button
@@ -1110,44 +1194,338 @@ export function BotsCenter() {
   )
 }
 
-/* ── 策略实例详情头部：资金三件套（初始资金/当前权益/收益率）+ 累计盈亏 ── */
-function StrategyRuntimeSummary({ strategy }: { strategy: StrategyItem }) {
-  const initial = strategy.initial_capital ?? 0
-  const equity = strategy.current_equity
-  const returnPct = initial > 0 && equity != null ? ((equity - initial) / initial) * 100 : null
-  // 小仓位对大基准时收益率只有万分位，两位小数恒显 0.00%——自适应加精度。
-  const returnTxt =
-    returnPct == null
-      ? '—'
-      : `${returnPct >= 0 ? '+' : ''}${
-          Math.abs(returnPct) > 0 && Math.abs(returnPct) < 0.01 ? returnPct.toFixed(4) : returnPct.toFixed(2)
-        }%`
-  const pnl = strategy.total_pnl ?? 0
-  // 累计盈亏小额自适应精度（0.01 以下不再显示成 $0.00）。
-  const pnlAbs = Math.abs(pnl)
-  const pnlDigits = pnlAbs >= 100 ? 2 : pnlAbs >= 1 ? 3 : 6
-  const pnlTxt = pnl !== 0 ? `${pnl >= 0 ? '+' : '-'}$${pnlAbs.toFixed(pnlDigits)}` : '-'
+/* ── 策略实例详情头部：单一持仓快照 → 主卡 + 仓位 / 盈亏拆解 / 风控口径 ──
+ * 口径见 lib/positionMetrics.ts（与 gateway StrategyPaperPnL 同账本）。
+ * 本次修复：
+ * - 旧 fmtPnl(0) 把「已实现盈亏 = 0」渲染成 '-'，掩盖了权益里少掉的账目；
+ * - 旧汇总卡读列表接口、运行面板读 runtime 接口，两路数据时点不同步；
+ * - 收益率未标注分母，扣费后浮亏被误当成纯价格盈亏；
+ * - 强平价 / 维持保证金率 / 费用后端未上报，一律显示「—」，不填估算值。 */
+function StrategyRuntimeSummary({
+  snapshot,
+  strategy,
+  runtime,
+  isLoading,
+}: {
+  snapshot: PositionSnapshot | null
+  /** 止盈口径来自策略真实配置（静态比例 / 移动止盈档位）。 */
+  strategy?: StrategyItem | null
+  /** runtime 在此只取「本轮持仓首笔成交时刻」（position_open_time）。 */
+  runtime?: StrategyRuntimeResponse | null
+  isLoading?: boolean
+}) {
+  if (!snapshot) {
+    return (
+      <div className="rounded-xl border border-quant-border bg-quant-card p-4 text-xs text-muted-foreground">
+        暂无持仓快照
+      </div>
+    )
+  }
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-      {[
-        { label: '初始资金', value: strategy.initial_capital != null ? `$${formatCurrency(strategy.initial_capital)}` : '-' },
-        { label: '当前权益', value: equity != null ? `$${formatCurrency(equity)}` : '-' },
-        {
-          label: '收益率',
-          value: returnTxt,
-          color: returnPct == null ? undefined : returnPct >= 0 ? 'text-quant-green' : 'text-quant-red',
-        },
-        {
-          label: '累计盈亏',
-          value: pnlTxt,
-          color: pnl >= 0 ? 'text-quant-green' : 'text-quant-red',
-        },
-      ].map((k) => (
-        <div key={k.label} className="p-3 rounded-lg bg-quant-bg border border-quant-border">
-          <div className="text-[10px] text-muted-foreground">{k.label}</div>
-          <div className={cn('text-sm font-bold font-mono', k.color || 'text-foreground')}>{k.value}</div>
+    <StrategyRuntimeSummaryBody
+      snapshot={snapshot}
+      strategy={strategy}
+      runtime={runtime}
+      isLoading={isLoading}
+    />
+  )
+}
+
+/** 「在仓时长」每秒刷新：锚点是引擎透出的首笔成交时刻，没有就显示「—」（不编时长）。 */
+function useHoldingDuration(openedAtMs: number | null, active: boolean): string {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active || openedAtMs == null) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [active, openedAtMs])
+  if (openedAtMs == null) return '—'
+  return fmtDuration(Math.max(0, now - openedAtMs))
+}
+
+function StrategyRuntimeSummaryBody({
+  snapshot,
+  strategy,
+  runtime,
+  isLoading,
+}: {
+  snapshot: PositionSnapshot
+  strategy?: StrategyItem | null
+  runtime?: StrategyRuntimeResponse | null
+  isLoading?: boolean
+}) {
+  const s = snapshot
+  const m = derivePositionMetrics(s)
+  const notes = describeConsistency(m.consistency)
+  const sourceLabel = isLoading ? '行情加载中' : describePriceSource(s.priceSource)
+  const equityToMargin =
+    s.equity != null && s.margin != null && s.margin > 0 ? (s.equity / s.margin) * 100 : null
+  const barPct = equityToMargin == null ? 0 : Math.max(0, Math.min(100, equityToMargin))
+  const barColor =
+    (m.netPnl ?? 0) > 0 ? 'bg-quant-green' : (m.netPnl ?? 0) < 0 ? 'bg-quant-red' : 'bg-quant-gold'
+  /* 距强平：当前价到强平价的百分比距离，由真实强平价与标记价推导，不填估算值 */
+  const liqDistance =
+    s.liquidationPrice != null && s.markPrice != null && s.markPrice > 0
+      ? (Math.abs(s.liquidationPrice - s.markPrice) / s.markPrice) * 100
+      : null
+  const baseAsset = s.symbol?.split('/')[0] ?? null
+
+  /* 止盈：目标价由快照真实均价 × 配置档位算出，回撤取移动止盈首档； */
+  const tp = deriveTakeProfitPlan({
+    side: s.side,
+    avgPrice: s.avgPrice,
+    markPrice: s.markPrice,
+    inPosition: s.inPosition,
+    tpMode: strategy?.tp_mode,
+    takeProfitRatio: strategy?.take_profit_ratio,
+    profitCallback: strategy?.profit_callback,
+    tiers: strategy?.moving_take_profit_tiers,
+  })
+  const openedAt = runtime?.status?.position_open_time ?? null
+  const holding = useHoldingDuration(openedAt, s.inPosition === true)
+
+  return (
+    <div>
+      {/* 状态条：与主卡分离；方向/杠杆并成一个浅蓝徽标，快照时间始终贴右 */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-[15px] font-medium leading-5 text-foreground">{s.symbol ?? '—'}</span>
+        {(s.inPosition || s.leverage != null) && (
+          <span className="inline-flex h-5 items-center rounded-md bg-quant-gold/10 px-2 text-[11px] leading-none text-quant-gold">
+            {s.inPosition ? (s.side === 'short' ? '做空' : s.side === 'long' ? '做多' : '持仓') : ''}
+            {s.inPosition && s.leverage != null ? ' · ' : ''}
+            {s.leverage != null ? `${s.leverage}x` : ''}
+          </span>
+        )}
+        <span className="ml-auto whitespace-nowrap text-right text-[11px] leading-4 text-muted-foreground">
+          {sourceLabel} · {new Date(s.capturedAt).toLocaleTimeString('zh-CN', { hour12: false })}
+        </span>
+      </div>
+
+      {/* 主卡：内边距与分区卡同为 12px；标签占两行、三个数值同一基线 */}
+      <div className="rounded-xl border border-quant-border bg-quant-card px-3 py-4">
+        <div className="grid grid-cols-3 gap-3">
+          <div className="min-w-0">
+            <div className="line-clamp-2 h-8 text-[12px] leading-4 text-muted-foreground">当前权益</div>
+            <div className="mt-1 truncate font-mono text-[22px] font-bold leading-7 tabular-nums text-foreground">
+              {fmtMoney(s.equity)}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="line-clamp-2 h-8 text-[12px] leading-4 text-muted-foreground">净盈亏（含费）</div>
+            <div className={cn('mt-1 truncate font-mono text-[22px] font-bold leading-7 tabular-nums', pnlTone(m.netPnl))}>
+              {fmtPnl(m.netPnl)}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="line-clamp-2 h-8 text-[12px] leading-4 text-muted-foreground">收益率 ÷ 保证金</div>
+            <div className={cn('mt-1 truncate font-mono text-[22px] font-bold leading-7 tabular-nums', pnlTone(m.roiOnMargin))}>
+              {fmtPct(m.roiOnMargin, true)}
+            </div>
+          </div>
         </div>
-      ))}
+
+        <div className="mt-4">
+          <div className="mb-2 flex items-baseline justify-between gap-3 text-[12px] leading-4 text-muted-foreground">
+            <span className="truncate">
+              保证金占用率 <span className="font-mono tabular-nums text-foreground">{fmtPct(equityToMargin)}</span>
+            </span>
+            {liqDistance != null && (
+              <span className="shrink-0 text-right font-mono tabular-nums">
+                距强平 {fmtPct(liqDistance)}
+              </span>
+            )}
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-quant-bg-tertiary">
+            <div className={cn('h-full rounded-full transition-all', barColor)} style={{ width: `${barPct}%` }} />
+          </div>
+        </div>
+      </div>
+
+      <SummarySection title="仓位" hint="名义仓位按均价口径">
+        <SummaryStat label="持仓数量" value={fmtQty(s.qty)} note={baseAsset ?? undefined} />
+        <SummaryStat label="持仓均价" value={fmtPrice(s.avgPrice)} />
+        <SummaryStat label="标记价 / 现价" value={fmtPrice(s.markPrice)} tone="text-quant-gold" hint={sourceLabel} />
+        <SummaryStat label="名义仓位" value={fmtMoney(s.notional)} hint="数量 × 均价" />
+        <SummaryStat label="杠杆倍数" value={s.leverage != null ? `${s.leverage}x` : '—'} />
+        <SummaryStat
+          label="持仓方向"
+          value={s.side === 'short' ? '做空' : s.side === 'long' ? '做多' : '—'}
+          mono={false}
+        />
+      </SummarySection>
+
+      <SummarySection title="盈亏拆解" hint="费用与浮亏分离">
+        <SummaryStat
+          label="浮动盈亏（纯价格）"
+          value={fmtPnl(m.purePricePnl)}
+          tone={pnlTone(m.purePricePnl)}
+          hint="方向 × (现价 − 均价) × 数量"
+        />
+        <SummaryStat label="手续费累计" value={fmtMoney(s.totalFees)} hint="成交账本逐笔双边计提" />
+        <SummaryStat
+          label="隐含费用（推算）"
+          value={fmtPnl(m.consistency.impliedFees)}
+          tone={pnlTone(m.consistency.impliedFees)}
+          hint="浮动净额 − 纯价格盈亏"
+        />
+        <SummaryStat
+          label="已实现盈亏（扣费后）"
+          value={fmtPnl(s.realizedPnl)}
+          tone={pnlTone(s.realizedPnl)}
+          note={s.realizedPnl == null ? '未上报' : undefined}
+          hint="历史平仓扣费后净额"
+        />
+        <SummaryStat
+          label="收益率 ÷ 保证金"
+          value={fmtPct(m.roiOnMargin, true)}
+          tone={pnlTone(m.roiOnMargin)}
+        />
+        <SummaryStat
+          label="收益率 ÷ 名义仓位"
+          value={fmtPct(m.roiOnNotional, true)}
+          tone={pnlTone(m.roiOnNotional)}
+        />
+      </SummarySection>
+
+      <SummarySection title="风控与订单" hint="未上报字段不填估算值">
+        <SummaryStat label="占用保证金" value={fmtMoney(s.margin)} hint="账本占用保证金" />
+        <SummaryStat
+          label="维持保证金率"
+          value={fmtPct(s.maintenanceMarginRate != null ? s.maintenanceMarginRate * 100 : null)}
+          note={s.maintenanceMarginRate != null ? '配置默认' : undefined}
+          hint="非账户实时值"
+        />
+        <SummaryStat label="强平价（推算）" value={fmtPrice(s.liquidationPrice)} hint="配置 mmr + 账本均价/杠杆" />
+        <SummaryStat label="资金费" value={fmtMoney(s.fundingFee)} note="未结算" hint="paper 账本未结算，真实为 0" />
+        <SummaryStat label="距强平" value={fmtPct(liqDistance)} hint="|强平价 − 标记价| ÷ 标记价" />
+        <SummaryStat label="保证金率" value={fmtPct(m.marginRate)} hint="保证金 ÷ 名义仓位" />
+
+      </SummarySection>
+
+      {/* 止盈：承接图稿的「止盈位置 / 移动止盈回撤 / 在仓时长」，紧贴下方运行面板的
+          移动止盈档位；值全部来自策略真实配置 + 快照均价 + 引擎首笔成交时刻 */}
+      <SummarySection
+        title="止盈"
+        hint={
+          tp.mode === 'moving'
+            ? '移动止盈按档位触发'
+            : tp.mode === 'static'
+              ? '静态止盈单一目标价'
+              : '未配置止盈参数'
+        }
+      >
+        <SummaryStat
+          label="止盈位置"
+          value={fmtPrice(tp.target)}
+          tone="text-quant-gold"
+          note={tp.basis ?? (s.inPosition === false ? '未持仓' : undefined)}
+          hint={
+            tp.distancePct != null
+              ? `${tp.basisFull ?? ''} · 距标记价 ${fmtPct(tp.distancePct)}`.trim()
+              : tp.basisFull ?? '均价 × 止盈档位'
+          }
+        />
+        <SummaryStat
+          label="移动止盈回撤"
+          value={tp.drawback != null ? `${(tp.drawback * 100).toFixed(0)}%` : '—'}
+          note={tp.mode === 'moving' ? '触发后回撤平仓' : '静态止盈无回撤档'}
+          hint="移动止盈首档 drawback：达到目标价后按该比例回撤平仓"
+        />
+        <SummaryStat
+          label="在仓时长"
+          value={holding}
+          mono={false}
+          note={
+            openedAt != null
+              ? undefined
+              : s.inPosition === true
+                ? '引擎未透出'
+                : undefined
+          }
+          hint="自首笔成交时刻起算，每秒刷新；引擎未透出开仓时刻时显示「—」"
+        />
+      </SummarySection>
+
+      {/* 口径说明收成一行：点开才展开收益口径 / 数据来源 / 勾稽差异，不占卡片版式 */}
+      <div className="mt-4 text-[11px] leading-relaxed text-muted-foreground">
+        <details>
+          <summary className="cursor-pointer select-none hover:text-foreground">
+            数据口径 · {notes.length > 0 ? `${notes.length} 处勾稽差异` : '一致'}
+          </summary>
+          <div className="mt-1 space-y-1">
+            <div className="truncate">
+              口径：收益率 =（当前权益 − 占用保证金）÷ 占用保证金 · 数据来源：
+              {s.riskDataSource ?? 'gateway 未透出口径说明'}
+            </div>
+            <div>名义仓位 = 数量 × 均价；浮动盈亏为扣费后净额（开仓手续费摊入）。</div>
+            <div>权益 = 保证金 + 已实现 + 浮动；收益率 =（权益 − 保证金）÷ 保证金。</div>
+            {notes.map((note) => (
+              <div key={note} className="text-quant-gold">· {note}</div>
+            ))}
+          </div>
+        </details>
+      </div>
+    </div>
+  )
+}
+
+function SummarySection({
+  title,
+  hint,
+  children,
+}: {
+  title: string
+  hint?: string
+  children: React.ReactNode
+}) {
+  return (
+    <>
+      <div className="mb-2 mt-6 flex items-baseline gap-2">
+        <span className="text-[13px] font-semibold leading-5 text-foreground/80">{title}</span>
+        {hint && <span className="truncate text-[11px] leading-4 text-muted-foreground">{hint}</span>}
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{children}</div>
+    </>
+  )
+}
+
+function SummaryStat({
+  label,
+  value,
+  tone,
+  note,
+  hint,
+  mono = true,
+}: {
+  label: string
+  value: string
+  tone?: string
+  /** 数值后的小字备注（如单位、未上报、未结算），与图稿一致只占一行 */
+  note?: string
+  /** 完整口径说明，放 title 里 hover 可见，不占卡片版式 */
+  hint?: string
+  /** 数值是否等宽字体：价格/金额用等宽对齐，方向等文字类关掉 */
+  mono?: boolean
+}) {
+  return (
+    /* 标签固定两行、数值压底：同一行卡片等高，数值落在同一条基线 */
+    <div
+      title={hint}
+      className="flex min-h-[84px] min-w-0 flex-col rounded-lg border border-transparent bg-quant-bg-secondary p-3 dark:border-quant-border"
+    >
+      <div className="line-clamp-2 h-8 text-[12px] leading-4 text-muted-foreground">{label}</div>
+      <div className="mt-auto flex items-baseline gap-1.5">
+        <span
+          className={cn(
+            'truncate text-[16px] font-bold leading-5',
+            mono && 'font-mono tabular-nums',
+            tone || 'text-foreground',
+          )}
+        >
+          {value}
+        </span>
+        {note && <span className="shrink-0 text-[10px] leading-4 text-muted-foreground">{note}</span>}
+      </div>
     </div>
   )
 }

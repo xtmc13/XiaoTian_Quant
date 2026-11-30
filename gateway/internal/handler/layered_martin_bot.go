@@ -387,12 +387,21 @@ func LayeredMartinBotStop(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !lmBotIsRunning(rec.ID) {
+	switch {
+	case lmBotIsRunning(rec.ID):
+		if err := LayeredMartinSvc.StopBot(rec.ID, "stopped"); err != nil {
+			lmBotError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	case rec.Status == "running":
+		// 悬挂态：DB 记 running 但进程内未驱动（重启恢复失败）。直接把持久态
+		// 收口为 stopped，避免停止按钮被"内存未运行"判 409 卡死。
+		if err := lmBotRepo.UpdateStatus(rec.ID, "stopped"); err != nil {
+			lmBotError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	default:
 		lmBotError(c, http.StatusConflict, "机器人未在运行")
-		return
-	}
-	if err := LayeredMartinSvc.StopBot(rec.ID, "stopped"); err != nil {
-		lmBotError(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"stopped": true, "id": rec.ID})

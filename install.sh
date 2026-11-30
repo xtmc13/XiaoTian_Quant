@@ -173,8 +173,7 @@ install_source() {
   # Build Go backend
   log_step "构建 Go 后端..."
   cd gateway
-  rm -rf spa/*
-  cp -r ../web/dist/* spa/ 2>/dev/null || true
+  # 前后端分离：前端产物保留在 web/dist，由静态服务器/nginx 托管，不再嵌入后端。
 
   local ext=""
   [[ "$PLATFORM" == "windows" ]] && ext=".exe"
@@ -185,6 +184,16 @@ install_source() {
     -o "gateway-server${ext}" \
     ./cmd/server
   cd ..
+
+  # Build Rust matching service (optional: only when cargo is available)
+  log_step "构建 Rust 撮合服务..."
+  if command -v cargo >/dev/null 2>&1; then
+    cd engine
+    cargo build --release --bin matching-server
+    cd ..
+  else
+    log_warn "未检测到 cargo，跳过 matching-server 构建；网关将回退内置纯 Go 引擎"
+  fi
 
   # Install Python deps
   log_step "安装 Python 依赖..."
@@ -288,11 +297,19 @@ if ! pgrep -x redis-server >/dev/null 2>&1; then
   redis-server --daemonize yes 2>/dev/null || true
 fi
 
-# Start ML Server
-echo "[START] ML Server :8001"
-cd "${DIR}/sandbox/ml_server"
-python3 -m uvicorn main:app --host 0.0.0.0 --port 8001 &
-ML_PID=$!
+mkdir -p "${DIR}/logs"
+
+# Start Rust matching service (gRPC :50051) if the binary exists
+MATCH_PID=""
+MATCH_BIN="${DIR}/engine/target/release/matching-server"
+if [[ -f "$MATCH_BIN" ]]; then
+  echo "[START] Matching service :50051"
+  nohup "$MATCH_BIN" > "${DIR}/logs/matching.log" 2>&1 &
+  MATCH_PID=$!
+  export MATCHING_ENDPOINT="127.0.0.1:50051"
+else
+  echo "[WARN] matching-server 未构建，网关将回退内置纯 Go 引擎"
+fi
 
 # Start Go Gateway
 echo "[START] Gateway :8080"
@@ -307,30 +324,48 @@ GW_PID=$!
 echo ""
 echo "╔══════════════════════════════════════════════════════════╗"
 echo "║  All services started!                                    ║"
-echo "║  Frontend: http://localhost:8080                        ║"
 echo "║  Gateway:  http://localhost:8080/api                    ║"
-echo "║  ML:       http://localhost:8001                        ║"
+echo "║  Matching: gRPC 127.0.0.1:50051                        ║"
 echo "╚══════════════════════════════════════════════════════════╝"
 echo ""
 echo "Press Ctrl+C to stop all services"
 
-trap 'kill ${ML_PID} ${GW_PID} 2>/dev/null; exit' INT TERM
+trap 'kill ${MATCH_PID} ${GW_PID} 2>/dev/null; exit' INT TERM
 wait
 EOF
   chmod +x start.sh
 
   # systemd service (Linux only)
   if [[ "$PLATFORM" == "linux" ]] && check_cmd systemctl; then
+    sudo tee /etc/systemd/system/xiaotianquant-matching.service >/dev/null <<EOF
+[Unit]
+Description=XiaoTianQuant Rust Matching Engine (gRPC :50051)
+After=network.target
+
+[Service]
+Type=simple
+User=$USER
+WorkingDirectory=${INSTALL_DIR}/engine
+Environment="PATH=/usr/local/bin:/usr/bin:/bin"
+ExecStart=${INSTALL_DIR}/engine/target/release/matching-server
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
     sudo tee /etc/systemd/system/xiaotianquant.service >/dev/null <<EOF
 [Unit]
 Description=XiaoTianQuant Trading System
-After=network.target redis.service
+After=network.target redis.service xiaotianquant-matching.service
 
 [Service]
 Type=simple
 User=$USER
 WorkingDirectory=${INSTALL_DIR}/gateway
 Environment="PATH=/usr/local/bin:/usr/bin:/bin"
+Environment="MATCHING_ENDPOINT=127.0.0.1:50051"
 ExecStart=${INSTALL_DIR}/gateway/gateway-server
 Restart=always
 RestartSec=5
@@ -339,7 +374,7 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
     sudo systemctl daemon-reload
-    log_info "systemd 服务已创建: sudo systemctl start xiaotianquant"
+    log_info "systemd 服务已创建: sudo systemctl start xiaotianquant-matching && sudo systemctl start xiaotianquant"
   fi
 
   log_info "启动脚本已创建: ${INSTALL_DIR}/start.sh"
@@ -390,12 +425,12 @@ main() {
 ║    cd ${INSTALL_DIR} && ./start.sh                           ║
 ║                                                              ║
 ║  访问地址:                                                   ║
-║    http://localhost:8080    # 前端 + API 网关               ║
-║    http://localhost:8001    # ML 服务                         ║
+║    http://localhost:8080    # API 网关                        ║
+║    gRPC 127.0.0.1:50051  # Rust 撮合服务                    ║
 ║                                                              ║
 ║  多系统组成:                                                 ║
 ║    • Go Gateway    :8080  API网关 + 策略引擎                 ║
-║    • ML Server     :8001  机器学习服务                       ║
+║    • Matching      :50051 独立 Rust 撮合 gRPC 服务          ║
 ║    • Redis         :6379  缓存/队列                          ║
 ║                                                              ║
 ║  默认账号: admin / admin123                                  ║

@@ -4,22 +4,22 @@
 
 - **Go** 1.25+
 - **Node.js** 20+ (仅构建前端)
-- **Rust** + C/C++ toolchain (默认源码生产构建需要)
+- **Rust** toolchain (仅构建独立 matching 撮合服务需要；网关为纯 Go 静态二进制，无需 C/C++ toolchain)
 - **Docker** (可选, 容器化部署)
 
 ## 方式一：一键构建
 
 ```bash
-# 构建前端 + Rust 撮合库 + Go 网关 → dist/gateway
+# 构建前端产物(web/dist) + Rust matching 服务 + Go 网关(dist/gateway)
 bash build.sh
 
 # 配置环境变量
 cp .env.example .env
 # 编辑 .env 填入 API 密钥
 
-# 运行
+# 运行后端（纯 API / WebSocket）
 GIN_MODE=release ./dist/gateway
-# 访问: http://localhost:8080
+# 前端产物在 web/dist，由 nginx 等静态服务器托管并反代 /api、/ws 到 8080
 ```
 
 ## 方式二：Docker 部署
@@ -28,11 +28,9 @@ GIN_MODE=release ./dist/gateway
 cp .env.example .env
 # 编辑 .env
 
-cd web && npm ci && npm run build && cd ..
-cp -r web/dist/* gateway/spa/
-
+# compose 自动构建前端 web 容器与后端 gateway 容器
 docker compose up -d
-# 访问: http://localhost:8080
+# 访问: http://localhost:5173 （前端 nginx，/api、/ws 反代到 gateway:8080）
 ```
 
 ## 方式三：开发模式
@@ -42,12 +40,12 @@ docker compose up -d
 cd web && npm install && npm run dev
 # → http://localhost:5173
 
-# 终端 2: 后端（Go 撮合仅为开发回退）
+# 终端 2: 后端（未配置 MATCHING_ENDPOINT 时使用内置纯 Go 撮合回退）
 cd gateway && go run ./cmd/server
 # → http://localhost:8080
 ```
 
-`bash build.sh` 和 Docker 默认启用 Rust CGo 撮合。`BUILD_RUST=0` 仅用于本地开发回退，不应用于生产发布。
+网关经 `MATCHING_ENDPOINT` 接入独立 Rust matching 服务；未配置端点或远程不可用时回退内置纯 Go 引擎。
 
 ## 配置
 

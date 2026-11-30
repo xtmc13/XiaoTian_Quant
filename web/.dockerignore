@@ -1,0 +1,19 @@
+# 依赖与本地构建产物（避免拷进前端构建上下文）
+node_modules
+dist
+
+# 版本控制与日志
+.git
+.gitignore
+*.log
+logs
+
+# Docker 自身
+Dockerfile
+.dockerignore
+
+# 测试
+*.test.ts
+*.test.tsx
+*.spec.ts
+*.spec.tsx

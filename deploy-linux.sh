@@ -57,13 +57,11 @@ echo "[5/8] 构建前端..."
 cd "$PROJECT_DIR/web"
 npm install --legacy-peer-deps 2>&1 | tail -5
 npm run build 2>&1 | tail -10
-cp -r dist/* "$PROJECT_DIR/gateway/spa/"
+# 前后端分离：前端产物保留在 web/dist，由本机 nginx root 托管，不再嵌入后端。
 
 # 5. 构建后端
 echo "[6/8] 构建后端..."
 cd "$PROJECT_DIR/gateway"
-# 确保 spa 目录存在
-mkdir -p spa
 go mod tidy
 go build -o xiaotian-gateway ./cmd/server/
 chmod +x xiaotian-gateway
@@ -97,34 +95,35 @@ chmod 600 "$ENV_FILE"
 
 # 7. 配置 Nginx 反向代理
 echo "[8/8] 配置 Nginx..."
-cat > /etc/nginx/sites-available/xiaotian << 'NGINX_EOF'
+cat > /etc/nginx/sites-available/xiaotian << NGINX_EOF
 server {
     listen 80;
     server_name _;
+
+    root $PROJECT_DIR/web/dist;
+    index index.html;
 
     # API 反向代理
     location /api/ {
         proxy_pass http://127.0.0.1:8080/api/;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
     }
 
     # WebSocket 支持
     location /ws {
         proxy_pass http://127.0.0.1:8080/ws;
         proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
+        proxy_set_header Host \$host;
     }
 
-    # 静态文件 (前端)
+    # SPA 静态托管，深链接回退 index.html
     location / {
-        proxy_pass http://127.0.0.1:8080/;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        try_files \$uri \$uri/ /index.html;
     }
 }
 NGINX_EOF

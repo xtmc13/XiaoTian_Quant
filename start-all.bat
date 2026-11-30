@@ -37,18 +37,22 @@ if %errorlevel% neq 0 (
 echo [2/4] 检查市场数据...
 %PYTHON% -c "import sqlite3; conn=sqlite3.connect(r'%PROJECT_DIR%\gateway\gateway.db'); c=conn.cursor(); c.execute('SELECT COUNT(*) FROM market_bars'); count=c.fetchone()[0]; print('  数据库已有', count, '条 K线数据'); conn.close()"
 
-:: 启动 ML Server
-echo [3/4] 启动 ML Server (Python)...
-start "ML Server :8001" cmd /c "cd /d %PROJECT_DIR%\sandbox\ml_server && %PYTHON% -m uvicorn main:app --host 0.0.0.0 --port 8001"
-timeout /t 3 /nobreak >nul
+:: 启动 Rust 撮合服务（可选，二进制存在时启动）
+echo [3/5] 检查 Rust 撮合服务...
+set MATCH_BIN=%PROJECT_DIR%\engine\target\release\matching-server.exe
+if exist "%MATCH_BIN%" (
+    start "Matching :50051" cmd /c "cd /d %PROJECT_DIR%\engine\target\release && matching-server.exe"
+    set MATCHING_ENDPOINT=127.0.0.1:50051
+    timeout /t 2 /nobreak >nul
+) else (
+    echo  ⚠️ matching-server.exe 未构建，网关将回退内置纯 Go 引擎
+    set MATCHING_ENDPOINT=
+)
 
 :: 启动 Go Gateway
-echo [4/4] 启动 Go Gateway...
+echo [4/5] 启动 Go Gateway...
 if exist "%PROJECT_DIR%\gateway\gateway-server.exe" (
-    :: SPA_DIR 让 Gateway 直接读 web/dist 产物；
-    :: 前端改完只要 cd web ^&^& npm run build，刷新 8080 就能看到新版本，无需重新 go build
-    :: 想用二进制内嵌的旧版本（生产模式），把下面 set SPA_DIR 那行删掉即可
-    start "Gateway :8080" cmd /c "set SPA_DIR=%PROJECT_DIR%\web\dist&& cd /d %PROJECT_DIR%\gateway && gateway-server.exe"
+    start "Gateway :8080" cmd /c "cd /d %PROJECT_DIR%\gateway && if defined MATCHING_ENDPOINT set MATCHING_ENDPOINT=%MATCHING_ENDPOINT% && gateway-server.exe"
 ) else (
     echo  ⚠️ gateway-server.exe 不存在，前端将无法通过 8080 访问
     echo  请使用 5173 端口（Vite 开发服务器）
@@ -64,7 +68,7 @@ timeout /t 5 /nobreak >nul
 echo.
 echo  检查服务端口...
 netstat -ano | findstr ":8080" | findstr "LISTENING" >nul && echo  ✅ Gateway    :8080  运行中 || echo  ⚠️ Gateway    :8080  未启动
-netstat -ano | findstr ":8001" | findstr "LISTENING" >nul && echo  ✅ ML Server  :8001  运行中 || echo  ⚠️ ML Server  :8001  未启动
+netstat -ano | findstr ":50051" | findstr "LISTENING" >nul && echo  ✅ Matching    :50051  运行中 || echo  ⚠️ Matching    :50051  未启动
 netstat -ano | findstr ":5173" | findstr "LISTENING" >nul && echo  ✅ Vite       :5173  运行中 || echo  ⚠️ Vite       :5173  未启动
 
 echo.
@@ -77,7 +81,7 @@ echo  ║  登录账号        : admin / admin123                        ║
 echo  ║                                                           ║
 echo  ║  多系统组成:                                              ║
 echo  ║    • Go Gateway    :8080  API网关 + 策略引擎              ║
-echo  ║    • ML Server     :8001  机器学习服务                    ║
+echo  ║    • Matching      :50051 Rust 撮合 gRPC 服务             ║
 echo  ║    • Vite Dev      :5173  前端开发服务器                  ║
 echo  ║                                                           ║
 echo  ║  多策略并行支持:                                          ║

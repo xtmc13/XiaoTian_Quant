@@ -56,7 +56,7 @@ func DashboardSummary(c *gin.Context) {
 	totalPnL := mgr.TotalPnL()
 
 	// ── Real positions ──
-	rawPositions := mgr.GetPositions()
+	rawPositions := mgr.GetLivePositions()
 	positions := make([]map[string]any, 0, len(rawPositions))
 	for _, p := range rawPositions {
 		positions = append(positions, map[string]any{

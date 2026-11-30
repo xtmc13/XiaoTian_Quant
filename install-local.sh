@@ -92,19 +92,18 @@ EOF
   go mod download
   log_info "Go 依赖安装完成"
 
-  # ── 8. 构建 Rust 引擎 ──
-  log_step "构建 Rust 撮合引擎..."
+  # ── 8. 构建独立 Rust 撮合服务 ──
+  log_step "构建 Rust matching 服务..."
   cd "$PROJECT_DIR/engine"
-  cargo build --release
-  log_info "Rust 引擎构建完成 → engine/target/release/libxt_matching.so"
+  cargo build --release --bin matching-server
+  log_info "Rust matching 服务构建完成 → engine/target/release/matching-server"
 
   # ── 9. 构建后端 ──
-  log_step "构建 Go 后端..."
+  log_step "构建 Go 后端（纯 Go 静态）..."
   cd "$PROJECT_DIR/gateway"
-  rm -rf spa/*
-  cp -r "$PROJECT_DIR/web/dist/"* spa/ 2>/dev/null || true
-
-  CGO_ENABLED=1 go build \
+  # 前后端分离：前端产物保留在 web/dist，由静态服务器/nginx 托管，不再嵌入后端。
+  # 网关经 gRPC 调用独立 matching 服务；不内嵌 Rust cdylib，无需 CGO。
+  CGO_ENABLED=0 go build \
     -ldflags="-s -w -X main.version=v3.0.0" \
     -o bin/gateway cmd/server/main.go
   log_info "后端构建完成 → gateway/bin/gateway"
@@ -128,10 +127,16 @@ if ! pgrep -x redis-server >/dev/null 2>&1; then
   redis-server --daemonize yes
 fi
 
+# 启动独立 Rust 撮合服务（gRPC :50051）
+echo "[START] Matching service :50051"
+cd "$DIR/engine"
+./target/release/matching-server &
+MATCH_PID=$!
+
 # 启动后端
 echo "[START] Go Gateway :8080"
 cd "$DIR/gateway"
-export RUST_ENGINE_PATH="$DIR/engine/target/release/libxt_matching.so"
+export MATCHING_ENDPOINT="127.0.0.1:50051"
 export CONFIG_PATH="$DIR/gateway/config.yaml"
 export DATA_DIR="$DIR/gateway/data"
 export REDIS_URL="redis://localhost:6379/0"
@@ -149,7 +154,7 @@ echo "╚═══════════════════════�
 echo ""
 echo "按 Ctrl+C 停止服务"
 
-trap 'kill $GW_PID 2>/dev/null; echo "[STOP] 服务已停止"; exit' INT TERM
+trap 'kill $MATCH_PID $GW_PID 2>/dev/null; echo "[STOP] 服务已停止"; exit' INT TERM
 wait
 EOF
   chmod +x "$PROJECT_DIR/start-local.sh"
@@ -171,7 +176,7 @@ EOF
 ║    http://localhost:8080/api/health  # 健康检查              ║
 ║                                                              ║
 ║  环境变量（如需手动启动）:                                    ║
-║    export RUST_ENGINE_PATH="${PROJECT_DIR}/engine/target/release/libxt_matching.so"
+║    export MATCHING_ENDPOINT="127.0.0.1:50051"                ║
 ║    export CONFIG_PATH="${PROJECT_DIR}/gateway/config.yaml"    ║
 ║    export REDIS_URL="redis://localhost:6379/0"              ║
 ╚══════════════════════════════════════════════════════════════╝

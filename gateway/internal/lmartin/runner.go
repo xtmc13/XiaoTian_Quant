@@ -217,6 +217,13 @@ func (r *Runner) ResumeRunningBots(list []*store.LayeredMartinBotRecord, fetchGr
 		}
 		if err := r.StartBot(rec, groups, price); err != nil {
 			log.Printf("lmartin runner: resume bot %s failed: %v", rec.ID, err)
+			// 不可自动恢复的启动失败：持久态收口为 stopped，避免悬挂 running
+			// 反复重试刷错日志、停止按钮被"内存未运行"判 409 卡死。
+			if uerr := r.repo.UpdateStatus(rec.ID, "stopped"); uerr != nil {
+				log.Printf("lmartin runner: bot %s revert status to stopped failed: %v", rec.ID, uerr)
+			} else {
+				rec.Status = "stopped"
+			}
 		}
 	}
 }

@@ -53,7 +53,8 @@ func TestCancelOrderToleratesUnknownEngineOrder(t *testing.T) {
 	symbol := "MIRRORDEDUP"
 	// 只写 xt_orders（模拟重启前 OMS 持久化的记录），legacy 内存与引擎都没有它。
 	recID := "restart-only-ltm-order"
-	if err := store.GetOrderRepo().Create(&store.OrderRecord{
+	// Upsert 保证用例可重复执行：上一轮残留的同 ID 记录先复位为 NEW。
+	if err := store.GetOrderRepo().Upsert(&store.OrderRecord{
 		ID: recID, Symbol: symbol, Side: "BUY", OrderType: "LIMIT",
 		Price: 100.0, Quantity: 1.0, Status: "NEW", Exchange: "paper",
 	}); err != nil {

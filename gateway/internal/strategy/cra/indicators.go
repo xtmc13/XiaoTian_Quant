@@ -420,8 +420,12 @@ func IndicatorConfirmed(bars []model.Bar, enabled bool, period string, indicator
 // macd/ema 周期缺省维持历史硬编码；indicatorType 额外支持 "ema_trend"
 // （顺势 EMA，A4 顺向确认）与 "ema_counter"（逆势 EMA，A4 反转确认），
 // 旧 "ema" 共享语义保留给补仓门槛。
+//
+// enabled 才是该指标门槛的开关：false 时不设门槛直接放行。period 仅决定
+// 指标在哪个周期的 bar 上评估——"close"/空/等于工作周期时由调用方
+// indicatorBars 回退到主周期工作 bar 评估，不再短路放行。
 func IndicatorConfirmedWithTunables(bars []model.Bar, enabled bool, period string, indicatorType string, side PositionSide, macd MACDTunables, ema EMATunables) bool {
-	if !enabled || period == "close" {
+	if !enabled {
 		return true
 	}
 	// The gateway bar feed resolution is matched to the configured timeframe by

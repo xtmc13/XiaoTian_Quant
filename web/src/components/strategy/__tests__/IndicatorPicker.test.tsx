@@ -40,7 +40,7 @@ describe('indicatorPresets（纯函数）', () => {
     expect(cfg.open_macd_enabled).toBe(false)
     expect(cfg.open_indicator).toBe('bollinger')
     expect(cfg.indicator_params?.bollinger).toMatchObject({ period: 20, std: 2 })
-    // 监测周期 close（不额外监测）时引擎键保持 close
+    // 监测周期 close（跟随主周期）时引擎键保持 close
     const cfgClose = buildOpenIndicatorConfig('bollinger', { period: 20, std: 2, timeframe: 'close' }, null)
     expect(cfgClose.open_bollinger_period).toBe('close')
   })

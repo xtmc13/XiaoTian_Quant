@@ -1,6 +1,6 @@
 # 小天量化 XiaoTianQuant v3.0
 
-> AI 驱动的多资产量化交易平台 — Go 网关/OMS/账户 + Rust 本地撮合 + TypeScript 前端。Docker、默认源码构建和发布包启用 Rust CGo 撮合；Go 撮合仅作为显式开发回退。多平台发布链路已配置，仍需 CI 实机验证。
+> AI 驱动的多资产量化交易平台 — Go 网关/OMS/账户 + Rust 独立 gRPC 撮合服务 + TypeScript 前端。网关未配置撮合端点或撮合不可达时，回退内置纯 Go 撮合引擎。
 >
 > **v3.0 新增**: 三机器体系(策略/信号/AI) · ML 预测管线(Go 原生推理 + Python CLI 训练) · 配置API · 纯 Go 本地推理 · 社交交易 · 链上数据 · 高级订单(OCO/冰山/跟踪) · 套利监控 · Hyperopt 参数优化 · Protection 风控 · Pairlist 交易对筛选 · 策略社区 · Admin 面板 · Indicator IDE · Telegram/Discord Bot · 10 交易所适配器 · i18n 多语言 · OAuth 登录 · MFA 两步验证 · Billing 会员(USDT 链上核验 + Stripe) · 凭证加密 · TensorBoard 可视化
 
@@ -20,11 +20,11 @@
 │  │ 订单管理  │ 持仓管理  │ 通知服务  │ 监控告警  │ 机器人   │  │
 │  └──────────┴──────────┴──────────┴──────────┴──────────┘  │
 │          交易所适配器 (Binance 深度 + 9 家基础 REST)         │
-│              SQLite · Redis (可选)                            │
+│              PostgreSQL · Redis                               │
 └───────────────────────────┬─────────────────────────────────┘
-                            │ Go CGo 桥接 + Rust 本地订单簿撮合
+                            │ gRPC 调用独立 Rust 撮合服务
 ┌───────────────────────────▼─────────────────────────────────┐
-│                  Rust 撮合引擎（cdylib）                       │
+│              Rust 撮合服务（独立 gRPC 进程）                   │
 │         价格-时间优先 · 余额约束 · 限价/市价/部分成交          │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -32,8 +32,8 @@
 | 层 | 语言 | 职责 |
 |---|------|------|
 | **Web 前端** | React 19 + TypeScript + Vite | 仪表盘、K 线图表、AI 策略生成、回测面板、交易下单、资产管理、三机器管理 |
-| **Go 网关** | Go 1.26 + Gin 框架 | REST API、OMS/账户、交易所适配、策略编排、回测、风控、持久化、WebSocket 推送与通知 |
-| **Rust 引擎** | Rust (cdylib) + CGo | 本地订单簿撮合；Go 负责余额查询与 OMS 成交回写。纯 Go 撮合仅用于显式开发回退 |
+| **Go 网关** | Go 1.26 + Gin 框架 | REST API、OMS/账户、交易所适配、策略编排、回测、风控、持久化、WebSocket 推送与通知；经 gRPC 调用撮合服务 |
+| **Rust 撮合** | Rust (独立 gRPC 服务) | 订单簿撮合；Go 负责余额查询与 OMS 成交回写。网关在无远程端点或远程不可用时回退内置纯 Go 引擎 |
 
 **辅助工具 (Python CLI)**：模型训练 (`sandbox/train.py`) 和指标沙箱执行 (`sandbox/main.py`)，非常驻服务，手动触发。
 
@@ -57,17 +57,17 @@
 - **图标**: Lucide React
 
 ### 撮合引擎 (engine/)
-- **状态**: Docker、默认源码构建和发布构建通过 CGo 使用 Rust；不带 `xtengine` 的 Go 撮合仅为开发/测试回退
+- **状态**: 独立 gRPC 服务（`matching-server`，tonic/prost）；网关经 `MATCHING_ENDPOINT` 远程接入，未配置时回退内置纯 Go 引擎
 - **语言**: Rust (edition 2021)
-- **序列化**: Serde + serde_json
-- **编译**: cdylib + rlib, LTO 优化；默认 `build.sh` 构建 Rust 动态库并启用 `-tags xtengine`
-- **限制**: 订单簿仍为进程内状态，重启恢复尚未实现；多平台 CGo 发布矩阵需等待 CI 验证
+- **序列化**: Serde + serde_json；gRPC 路径 prost + tonic
+- **编译**: rlib 内核库 + `matching-server` 二进制，LTO 优化；网关镜像纯 Go 静态构建（CGO_ENABLED=0）
+- **限制**: 订单簿仍为进程内状态，重启恢复尚未实现
 
 ## 项目结构
 
 ```
 xiaotian_quant/
-├── gateway/                        # Go 后端网关
+├── gateway/                        # Go 后端网关（纯 API / WebSocket，不再内嵌前端）
 │   ├── cmd/server/main.go          # 入口 — 路由注册 + 启动
 │   ├── internal/
 │   │   ├── adapter/                # 交易所适配器
@@ -81,8 +81,8 @@ xiaotian_quant/
 │   │   │   ├── bitget.go           #   Bitget (基础 REST)
 │   │   │   ├── alpaca.go           #   Alpaca (基础 REST)
 │   │   │   ├── ibkr.go             #   IBKR (基础 REST)
-│   │   │   ├── matching.go         #   纯 Go 开发/测试回退
-│   │   │   ├── cgo_bridge.go       #   Rust 生产构建的 CGo 桥接（xtengine tag）
+│   │   │   ├── matching.go         #   纯 Go 本地引擎（无远程端点时回退）
+│   │   │   ├── remote_engine.go    #   远程 Rust 撮合服务 gRPC 客户端
 │   │   │   └── helpers.go          #   通用辅助函数 (stubError 等)
 │   │   ├── bot/                    # Telegram/Discord 通知机器人
 │   │   ├── data/                   # 配置文件 (markets.json · indices.json)
@@ -119,7 +119,7 @@ xiaotian_quant/
 │   │   ├── portfolio/              # 组合管理
 │   │   ├── risk/                   # 风控引擎 (15 维度)
 │   │   ├── service/                # 业务服务层
-│   │   ├── store/                  # SQLite 存储层
+│   │   ├── store/                  # PostgreSQL 存储层
 │   │   ├── strategy/               # 策略运行时
 │   │   │   ├── compiler.go         #   策略编译器
 │   │   │   ├── engine.go           #   策略引擎
@@ -130,7 +130,6 @@ xiaotian_quant/
 │   │   │       ├── classic.go                      # EMA 交叉等经典策略
 │   │   │       └── advanced.go                     # ATR 追踪止损 · Dual Thrust · Renko
 │   │   └── watchdog/               # 健康检查
-│   ├── spa/                        # 前端构建产物 (go:embed 嵌入)
 │   ├── go.mod
 │   └── go.sum
 ├── web/                            # React 前端源码
@@ -153,13 +152,14 @@ xiaotian_quant/
 │   │   └── lib/                    #   工具函数 · API 客户端
 │   ├── package.json
 │   └── vite.config.js
-├── engine/                         # Rust 本地撮合引擎
+├── engine/                         # Rust 独立撮合服务 (gRPC)
 │   ├── Cargo.toml
 │   └── src/
-│       ├── lib.rs                  #   库入口
+│       ├── lib.rs                  #   内核库入口
+│       ├── main.rs                 #   matching-server gRPC 服务入口
 │       ├── orderbook.rs            #   订单簿实现
 │       ├── matching.rs             #   撮合逻辑
-│       └── ffi.rs                  #   FFI 导出 (供 Go CGo 调用)
+│       └── executor/               #   信号执行 / TP-SL / 持仓记录
 ├── build.sh                        # 一键构建脚本
 ├── Dockerfile                      # 多阶段 Docker 构建
 ├── docker-compose.yml              # Docker Compose 部署
@@ -212,26 +212,26 @@ curl -fsSL .../install.sh | bash -s -- --version v3.0.0
 
 - **Go** 1.25+ (仅源码构建时需要)
 - **Node.js** 20+ (仅源码构建时需要)
-- **Rust** + C/C++ toolchain (默认源码构建需要；Docker 已包含所需工具链)
+- **Rust** toolchain (仅构建独立 `matching-server` 撮合进程时需要；Go 网关为纯静态 `CGO_ENABLED=0`，无需 C/C++ 工具链。Docker 已包含所需工具链)
 - **Docker** (可选, 容器化部署)
 
 ### 方式一：本地构建
 
 ```bash
-# 构建前端 + Rust 撮合库 + Go 网关 → dist/gateway
+# 构建前端 + Go 网关（Rust 撮合服务见下方步骤 2 单独构建）
 bash build.sh
 
-# 运行 (需先配置环境变量)
+# 后端只提供 API / WebSocket；前端产物在 web/dist，由 nginx 等静态服务器托管
+# 运行后端 (需先配置环境变量)
 GIN_MODE=release ./dist/gateway
 ```
 
 默认生产构建流程：
-1. `npm ci && npm run build` — 编译 React 前端到 `web/dist/`
-2. 复制前端产物到 `gateway/spa/`（Go embed 嵌入）
-3. `cargo build --release` — 编译 Rust 撮合动态库
-4. `CGO_ENABLED=1 go build -tags xtengine` — 编译并链接 Go 网关
+1. `npm ci && npm run build` — 编译 React 前端到 `web/dist/`（独立静态产物，不再嵌入后端）
+2. `cargo build --release --bin matching-server` — 编译独立 Rust 撮合服务
+3. `CGO_ENABLED=0 go build` — 编译纯 Go 静态网关二进制（纯 API / WS 进程）
 
-仅本地开发时可显式设置 `BUILD_RUST=0` 使用纯 Go 撮合回退；该回退不用于生产发布。
+前端由静态服务器（nginx）托管 `web/dist`，并把 `/api`、`/ws` 反代到后端网关。网关经 `MATCHING_ENDPOINT` 接入独立撮合服务；未配置或远程不可用时回退内置纯 Go 引擎。
 
 ### 方式二：Docker 部署
 
@@ -239,14 +239,10 @@ GIN_MODE=release ./dist/gateway
 # 1. 复制环境变量并填写 API 密钥
 cp .env.example .env
 
-# 2. 构建前端 (首次或前端有修改时)
-cd web && npm ci && npm run build && cd ..
-cp -r web/dist/* gateway/spa/
-
-# 3. 启动
+# 2. 启动（compose 自动构建前端 web 容器与后端 gateway 容器）
 docker compose up -d
 
-# 访问: http://localhost:8080
+# 访问: http://localhost:5173 （前端 nginx 容器，/api、/ws 反代到 gateway:8080）
 ```
 
 ### 方式三：开发模式

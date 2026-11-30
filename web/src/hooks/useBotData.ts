@@ -62,6 +62,7 @@ export interface BotItem {
   leverage?: number
   unrealized_pnl?: number
   realized_pnl?: number
+  total_pnl?: number
   initial_capital?: number
   trading_config?: {
     initial_capital?: number

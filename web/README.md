@@ -75,13 +75,13 @@ npm run type-check
 npm run test          # Vitest 单元测试
 npm run test:e2e      # Playwright E2E
 
-# 构建 (自动复制到 gateway/spa/)
+# 生产构建（产物输出到 web/dist）
 npm run build
 ```
 
 ## 构建产物
 
-`npm run build` 将产出自动复制到 `gateway/spa/`，通过 Go 的 `//go:embed` 嵌入。
+`npm run build` 产出独立静态文件到 `web/dist/`，由前端 nginx 容器（`web/Dockerfile`）或其他静态服务器托管；后端网关不再内嵌前端，`/api`、`/ws` 由前端服务器反代到网关。
 
 ## 页面路由
 

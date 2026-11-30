@@ -231,11 +231,12 @@ func TestStrategyPaperPnL(t *testing.T) {
 	if avg < wantAvg-0.01 || avg > wantAvg+0.01 {
 		t.Fatalf("avgCost = %v, want %v", avg, wantAvg)
 	}
-	if realized < 133.33-0.01 || realized > 133.33+0.01 {
-		t.Fatalf("realized = %v, want 133.33", realized)
+	// 扣费分摊：平仓费 5.2 归已实现，开仓费 15.2 归浮动。
+	if realized < 128.13-0.02 || realized > 128.13+0.02 {
+		t.Fatalf("realized = %v, want 128.13 (133.33 − 5.2 close fee)", realized)
 	}
-	if unrealized < 466.67-0.01 || unrealized > 466.67+0.01 {
-		t.Fatalf("unrealized = %v, want 466.67", unrealized)
+	if unrealized < 451.47-0.02 || unrealized > 451.47+0.02 {
+		t.Fatalf("unrealized = %v, want 451.47 (466.67 − 15.2 open fee)", unrealized)
 	}
 	if total < 579.59 || total > 579.61 {
 		t.Fatalf("total = %v, want 579.6 (gross 600 − fee 20.4)", total)
@@ -263,19 +264,96 @@ func TestStrategyPaperPnL(t *testing.T) {
 	if netS > -0.0999 || netS < -0.1001 {
 		t.Fatalf("short net = %v, want -0.1", netS)
 	}
-	if realizedS < 399.99 || realizedS > 400.01 {
-		t.Fatalf("short realized = %v, want 400", realizedS)
+	// 扣费分摊：平空费 19.6 归已实现，开空费 25.0 归浮动。
+	if realizedS < 380.4-0.02 || realizedS > 380.4+0.02 {
+		t.Fatalf("short realized = %v, want 380.4 (400 − 19.6 close fee)", realizedS)
 	}
-	if unrealizedS < -300.01 || unrealizedS > -299.99 {
-		t.Fatalf("short unrealized = %v, want -300", unrealizedS)
+	if unrealizedS < -325.01 || unrealizedS > -324.99 {
+		t.Fatalf("short unrealized = %v, want -325.0 (-300 − 25.0 open fee)", unrealizedS)
 	}
 	if totalS < 55.39 || totalS > 55.41 {
 		t.Fatalf("short total = %v, want 55.4", totalS)
 	}
 
+	// 合约（cfgT）：BUY 0.3@50000 开多；SELL 0.5@51000 平多 0.3、余 0.2 转开空。
+	// 平仓费=0.3×51000×0.001=15.3 归已实现；开空费=0.2×51000×0.001=10.2 归浮动。
+	// 已实现毛=(51000−50000)×0.3=300 → 净额 284.7；空 0.2，mark=53000
+	// 毛浮动=(51000−53000)×0.2=−400 → 净额 −410.2；total=−125.5。
+	if err := repo.Create(mk("ord-t1", "BUY", "sig:cfgT:1", 0.3, 50000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Create(mk("ord-t2", "SELL", "sig:cfgT:2", 0.5, 51000)); err != nil {
+		t.Fatal(err)
+	}
+	netT, avgT, realizedT, unrealizedT, totalT, okT := StrategyPaperPnL("cfgT", "BTCUSDT", 53000, 0.001, true)
+	if !okT {
+		t.Fatal("cross: expected trades")
+	}
+	if netT > -0.1999 || netT < -0.2001 {
+		t.Fatalf("cross net = %v, want -0.2", netT)
+	}
+	if avgT < 50999.99 || avgT > 51000.01 {
+		t.Fatalf("cross short avg = %v, want 51000", avgT)
+	}
+	if realizedT < 284.7-0.02 || realizedT > 284.7+0.02 {
+		t.Fatalf("cross realized = %v, want 284.7", realizedT)
+	}
+	if unrealizedT < -410.21 || unrealizedT > -410.19 {
+		t.Fatalf("cross unrealized = %v, want -410.2", unrealizedT)
+	}
+	if totalT < -125.51 || totalT > -125.49 {
+		t.Fatalf("cross total = %v, want -125.5", totalT)
+	}
+
 	// 无成交记录 → ok=false
 	if _, _, _, _, _, has := StrategyPaperPnL("nope", "BTCUSDT", 53000, 0.001, false); has {
 		t.Fatal("no-record strategy must return ok=false")
+	}
+}
+
+// TestStrategyPaperPnLBreakdown：列表接口透出的费用明细必须与绩效 wrapper
+// 完全同口径（前端单一持仓快照按 total_fees / funding_fee 消费），且资金费
+// paper 未结算就是 0，不得用估算值填充。
+func TestStrategyPaperPnLBreakdown(t *testing.T) {
+	cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewOrderRepo()
+	nowMs := time.Now().UnixMilli()
+	mk := func(id, side, oid string, qty, avg float64) *OrderRecord {
+		return &OrderRecord{
+			ID: id, Symbol: "BTCUSDT", Side: side, OrderType: "MARKET",
+			Quantity: qty, Filled: qty, Status: "FILLED", Exchange: "paper",
+			ClientOID: oid, AvgFillPrice: avg, CreatedAt: nowMs, UpdatedAt: nowMs,
+		}
+	}
+	// 买 0.1@50000（开仓费 5.0）+ 卖 0.1@52000（平仓费 5.2）。
+	for _, r := range []*OrderRecord{
+		mk("ord-b1", "BUY", "sig:cfgB:1", 0.1, 50000),
+		mk("ord-b2", "SELL", "sig:cfgB:2", 0.1, 52000),
+	} {
+		if err := repo.Create(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := StrategyPaperPnLBreakdown("cfgB", "BTCUSDT", 53000, 0.001, false)
+	_, _, realized, unrealized, total, ok := StrategyPaperPnL("cfgB", "BTCUSDT", 53000, 0.001, false)
+	if !ok || !d.HasTrades {
+		t.Fatal("expected trades")
+	}
+	if d.TotalPnl != total || d.Realized != realized || d.Unrealized != unrealized {
+		t.Fatalf("breakdown 与 wrapper 口径不一致: breakdown=%+v wrapper=(%v,%v,%v)", d, realized, unrealized, total)
+	}
+	if d.OpenFee < 4.999 || d.OpenFee > 5.001 {
+		t.Fatalf("openFee=%v, want 5.0", d.OpenFee)
+	}
+	if d.CloseFee < 5.199 || d.CloseFee > 5.201 {
+		t.Fatalf("closeFee=%v, want 5.2", d.CloseFee)
+	}
+	if d.TotalFees < 10.199 || d.TotalFees > 10.201 {
+		t.Fatalf("totalFees=%v, want 10.2", d.TotalFees)
+	}
+	if d.FundingFee != 0 {
+		t.Fatalf("fundingFee=%v, paper 未结算应为 0", d.FundingFee)
 	}
 }
 
@@ -319,10 +397,10 @@ func TestFilledOrdersByStrategy(t *testing.T) {
 	// 升序：100@1 → 90@2 → 80@4 → SELL 4@96。ClientOID 随查询透出
 	// （G1 手动档重建靠 ":manual:" 中缀识别）。
 	want := []OrderFill{
-		{Side: "BUY", Filled: 1, AvgFillPrice: 100, ClientOID: "sig:cfgF:1"},
-		{Side: "BUY", Filled: 2, AvgFillPrice: 90, ClientOID: "sig:cfgF:2"},
-		{Side: "BUY", Filled: 4, AvgFillPrice: 80, ClientOID: "sig:cfgF:3"},
-		{Side: "SELL", Filled: 4, AvgFillPrice: 96, ClientOID: "sig:cfgF:4"},
+		{Side: "BUY", Filled: 1, AvgFillPrice: 100, ClientOID: "sig:cfgF:1", UpdatedAt: float64(nowMs)},
+		{Side: "BUY", Filled: 2, AvgFillPrice: 90, ClientOID: "sig:cfgF:2", UpdatedAt: float64(nowMs + 1)},
+		{Side: "BUY", Filled: 4, AvgFillPrice: 80, ClientOID: "sig:cfgF:3", UpdatedAt: float64(nowMs + 2)},
+		{Side: "SELL", Filled: 4, AvgFillPrice: 96, ClientOID: "sig:cfgF:4", UpdatedAt: float64(nowMs + 3)},
 	}
 	for i, w := range want {
 		if fills[i] != w {

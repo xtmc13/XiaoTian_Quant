@@ -111,12 +111,9 @@ function Install-Source {
     }
     & npm run build
 
-    # Build Go backend
+    # Build Go backend（纯 Go 静态二进制，前端产物由独立 web 静态服务托管）
     Write-Step "构建 Go 后端..."
     Set-Location "$InstallDir\gateway"
-    if (Test-Path "spa") { Remove-Item "spa\*" -Recurse -Force -ErrorAction SilentlyContinue }
-    if (-not (Test-Path "spa")) { New-Item -ItemType Directory -Path "spa" | Out-Null }
-    Copy-Item "$InstallDir\web\dist\*" "spa\" -Recurse -Force -ErrorAction SilentlyContinue
 
     $env:CGO_ENABLED = "0"
     $buildTime = (Get-Date -Format "yyyy-MM-ddTHH:mm:ssZ")
@@ -125,6 +122,16 @@ function Install-Source {
         -trimpath `
         -o gateway-server.exe `
         .\cmd\server
+
+    # Build Rust matching service (optional: only when cargo is available)
+    Write-Step "构建 Rust 撮合服务..."
+    if (Get-Command cargo -ErrorAction SilentlyContinue) {
+        Set-Location "$InstallDir\engine"
+        & cargo build --release --bin matching-server
+        Set-Location "$InstallDir\gateway"
+    } else {
+        Write-Warn "未检测到 cargo，跳过 matching-server 构建；网关将回退内置纯 Go 引擎"
+    }
 
     # Install Python deps
     Write-Step "安装 Python 依赖..."
@@ -207,20 +214,26 @@ echo  ║     XiaoTianQuant 多系统一键启动器                        ║
 echo  ╚══════════════════════════════════════════════════════════╝
 echo.
 
-:: Start ML Server
-start "ML Server :8001" cmd /c "cd /d $InstallDir\sandbox\ml_server && $script:PythonExe -m uvicorn main:app --host 0.0.0.0 --port 8001"
-timeout /t 3 /nobreak >nul
+:: Start Rust matching service (gRPC :50051) if the binary exists
+set MATCHING_ENDPOINT=
+if exist "$InstallDir\engine\target\release\matching-server.exe" (
+  echo [START] Matching service :50051
+  start "Matching :50051" cmd /c "cd /d $InstallDir\engine\target\release && matching-server.exe"
+  set MATCHING_ENDPOINT=127.0.0.1:50051
+  timeout /t 2 /nobreak >nul
+) else (
+  echo [WARN] matching-server.exe 未构建，网关将回退内置纯 Go 引擎
+)
 
-:: Start Go Gateway
+:: Start Go Gateway（子进程继承父批处理环境变量 MATCHING_ENDPOINT）
 start "Gateway :8080" cmd /c "cd /d $InstallDir\gateway && gateway-server.exe"
 timeout /t 3 /nobreak >nul
 
 echo.
 echo  ╔══════════════════════════════════════════════════════════╗
 echo  ║  All services started!                                      ║
-echo  ║  Frontend: http://localhost:8080                         ║
 echo  ║  Gateway:  http://localhost:8080/api                   ║
-echo  ║  ML:       http://localhost:8001                         ║
+echo  ║  Matching: gRPC 127.0.0.1:50051                        ║
 echo  ╚══════════════════════════════════════════════════════════╝
 echo.
 pause
@@ -232,30 +245,29 @@ pause
 # XiaoTianQuant PowerShell 启动脚本
 `$Dir = "$InstallDir"
 
-Write-Host @"
-`n╔══════════════════════════════════════════════════════════════╗
-║           XiaoTianQuant 多系统启动器                        ║
-╚══════════════════════════════════════════════════════════════╝
-"@ -ForegroundColor Cyan
+Write-Host "==============================================" -ForegroundColor Cyan
+Write-Host "          XiaoTianQuant 多系统启动器" -ForegroundColor Cyan
+Write-Host "==============================================" -ForegroundColor Cyan
 
-# Start ML Server
-Write-Info "启动 ML Server :8001"
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd `$Dir\sandbox\ml_server; $script:PythonExe -m uvicorn main:app --host 0.0.0.0 --port 8001" -WindowStyle Normal
-
-Start-Sleep -Seconds 3
+# Start Rust matching service (gRPC :50051) if the binary exists
+`$matchBin = "`$Dir\engine\target\release\matching-server.exe"
+if (Test-Path `$matchBin) {
+  Write-Info "启动 Matching 服务 :50051"
+  Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd `$Dir\engine\target\release; .\matching-server.exe" -WindowStyle Normal
+  `$env:MATCHING_ENDPOINT = "127.0.0.1:50051"
+  Start-Sleep -Seconds 2
+} else {
+  Write-Warn "matching-server.exe 未构建，网关将回退内置纯 Go 引擎"
+}
 
 # Start Gateway
 Write-Info "启动 Gateway :8080"
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd `$Dir\gateway; .\gateway-server.exe" -WindowStyle Normal
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd `$Dir\gateway; if (`$env:MATCHING_ENDPOINT) { `$env:MATCHING_ENDPOINT }; .\gateway-server.exe" -WindowStyle Normal
 
-Write-Host @"
-`n╔══════════════════════════════════════════════════════════╗
-║  All services started!                                    ║
-║  Frontend: http://localhost:8080                        ║
-║  Gateway:  http://localhost:8080/api                  ║
-║  ML:       http://localhost:8001                        ║
-╚══════════════════════════════════════════════════════════╝
-"@ -ForegroundColor Green
+Write-Host "==============================================" -ForegroundColor Green
+Write-Host "  Gateway:  http://localhost:8080/api" -ForegroundColor Green
+Write-Host "  Matching: gRPC 127.0.0.1:50051" -ForegroundColor Green
+Write-Host "==============================================" -ForegroundColor Green
 "@
     $startPs1 | Out-File -FilePath "$InstallDir\start.ps1" -Encoding UTF8
 
@@ -302,12 +314,12 @@ function Main {
 ║    .\start.ps1               # PowerShell 一键启动           ║
 ║                                                              ║
 ║  访问地址:                                                   ║
-║    http://localhost:8080    # 前端 + API 网关               ║
-║    http://localhost:8001    # ML 服务                       ║
+║    http://localhost:8080    # API 网关                        ║
+║    gRPC 127.0.0.1:50051  # Rust 撮合服务                    ║
 ║                                                              ║
 ║  多系统组成:                                                 ║
 ║    • Go Gateway    :8080  API网关 + 策略引擎                 ║
-║    • ML Server     :8001  机器学习服务                       ║
+║    • Matching      :50051 独立 Rust 撮合 gRPC 服务          ║
 ║    • Redis         :6379  缓存/队列 (可选)                   ║
 ║                                                              ║
 ║  默认账号: admin / admin123                                  ║

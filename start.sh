@@ -71,13 +71,22 @@ if [ -f "${DIR}/web/package.json" ] && command -v npm >/dev/null 2>&1; then
   cd "${DIR}"
 fi
 
+# ── 启动独立 Rust 撮合服务（可选，二进制存在时启动）──────────────
+MATCH_BIN="${DIR}/engine/target/release/matching-server"
+if [ -f "$MATCH_BIN" ]; then
+  echo "[START] Matching service :50051"
+  nohup "$MATCH_BIN" > "${DIR}/logs/matching.log" 2>&1 &
+  MATCH_PID=$!
+  export MATCHING_ENDPOINT="127.0.0.1:50051"
+else
+  echo "[WARN] matching-server 未构建，网关将回退内置纯 Go 引擎"
+fi
+
 # ── 启动 Go Gateway ─────────────────────────────────────────────
 GATEWAY_BIN="${DIR}/dist/gateway"
 if [ -f "$GATEWAY_BIN" ]; then
   echo "[START] Gateway :8080"
   cd "${DIR}"
-  export LD_LIBRARY_PATH="${DIR}/engine/target/release:${LD_LIBRARY_PATH}"
-  export RUST_ENGINE_PATH="${DIR}/engine/target/release/libxt_matching.so"
   nohup "$GATEWAY_BIN" > "${DIR}/logs/gateway.log" 2>&1 &
   GW_PID=$!
 else
@@ -98,5 +107,5 @@ echo "╚═══════════════════════�
 echo ""
 echo "Press Ctrl+C to stop all services"
 
-trap 'kill ${CCXT_PID} ${STRATEGY_PID} ${ML_PID} ${GW_PID} ${FRONTEND_PID} 2>/dev/null; exit' INT TERM
+trap 'kill ${MATCH_PID} ${CCXT_PID} ${STRATEGY_PID} ${GW_PID} ${FRONTEND_PID} 2>/dev/null; exit' INT TERM
 wait

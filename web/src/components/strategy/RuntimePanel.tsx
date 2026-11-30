@@ -1,35 +1,36 @@
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Layers, TrendingUp, TrendingDown, Crosshair, Target, Timer, Loader2 } from 'lucide-react'
+import { Activity, Layers, TrendingUp, TrendingDown, Crosshair, Timer, Loader2 } from 'lucide-react'
 import { strategyApi } from '@/lib/api'
 import type { StrategyItem, StrategyRuntimeResponse, StrategyRuntimeStatus } from '@/types'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { ManualActionPanel } from '@/components/strategy/ManualActionPanel'
 import { useI18n } from '@/i18n'
+import { RUNTIME_POLL_MS } from '@/hooks/usePositionSnapshot'
+import { fmtPrice, deriveTakeProfitPlan } from '@/lib/positionMetrics'
 
-const POLL_MS = 5000
-
-function fmtPrice(v?: number): string {
-  if (!v || !isFinite(v)) return '-'
-  const digits = v >= 1000 ? 2 : v >= 10 ? 3 : v >= 1 ? 4 : 6
-  return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: digits })
+/** 在仓时长每秒刷新，不再停留在打开弹层那一刻的静态文本。 */
+function useHoldingDuration(startedAt?: string, active = true): string {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active || !startedAt) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [active, startedAt])
+  return formatDuration(startedAt, now)
 }
 
-function fmtPct(v?: number): string {
-  if (v == null || !isFinite(v)) return '-'
-  return `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`
-}
-
-/** 在仓时长：策略 updated_at（启动时会刷新）近似启动时间。 */
-function holdingDuration(startedAt?: string): string {
-  if (!startedAt) return '-'
+function formatDuration(startedAt?: string, now = Date.now()): string {
+  if (!startedAt) return '—'
   const ts = Date.parse(startedAt)
-  if (!isFinite(ts)) return '-'
-  const ms = Date.now() - ts
-  if (ms < 0) return '-'
-  const mins = Math.floor(ms / 60000)
-  if (mins < 1) return '刚启动'
-  if (mins < 60) return `${mins} 分钟`
+  if (!isFinite(ts)) return '—'
+  const ms = now - ts
+  if (ms < 0) return '—'
+  const totalSec = Math.floor(ms / 1000)
+  const mins = Math.floor(totalSec / 60)
+  if (mins < 1) return `${totalSec} 秒`
+  if (mins < 60) return `${mins} 分 ${totalSec % 60} 秒`
   const hours = Math.floor(mins / 60)
   if (hours < 24) return `${hours} 小时 ${mins % 60} 分`
   const days = Math.floor(hours / 24)
@@ -57,24 +58,41 @@ function PanelStat({
 }
 
 /**
- * 运行中策略实时面板（P0-1）：5s 轮询 runtime 接口，展示持仓/现价/浮盈/
- * 加仓阶梯进度/下一档与止盈距离。未运行时由父组件渲染 EmptyState。
+ * 运行中策略实时面板（P0-1）：5s 轮询 runtime 接口，展示止盈档位/在仓时长/
+ * 加仓阶梯进度/下一档距离。现价、均价、数量、方向与盈亏由顶部快照汇总卡
+ * 统一展示，本面板不再重复，避免同屏两处数据时点错位。未运行时由父组件渲染 EmptyState。
  */
-export function RuntimePanel({ strategy }: { strategy: StrategyItem }) {
+export function RuntimePanel({
+  strategy,
+  runtimeData,
+  showTakeProfitStats = true,
+}: {
+  strategy: StrategyItem
+  /** 由 usePositionSnapshot 统一注入时，本组件不再自己轮询，避免两路数据时点错位。 */
+  runtimeData?: StrategyRuntimeResponse | null
+  /** 止盈三卡是否在本面板渲染：持仓面板已展示同一份止盈数据时传 false，避免重复。 */
+  showTakeProfitStats?: boolean
+}) {
   const { t } = useI18n()
-  const { data, isLoading, isError } = useQuery<StrategyRuntimeResponse>({
+  const external = runtimeData !== undefined
+  const query = useQuery<StrategyRuntimeResponse>({
     queryKey: ['strategy-runtime', strategy.id],
     queryFn: () => strategyApi.runtime(strategy.id),
-    refetchInterval: POLL_MS,
-    enabled: strategy.status === 'running',
+    refetchInterval: RUNTIME_POLL_MS,
+    enabled: strategy.status === 'running' && !external,
   })
+  // hook 必须无条件调用，放在所有 early return 之前。
+  const holding = useHoldingDuration(strategy.updated_at, strategy.status === 'running')
+  const data: StrategyRuntimeResponse | null | undefined = external ? runtimeData : query.data
+  const isLoading = external ? runtimeData == null : query.isLoading
+  const isError = external ? false : query.isError
 
   if (strategy.status !== 'running') {
     return (
       <EmptyState
         icon={<Activity className="w-6 h-6" />}
         title="启动后展示实时运行状态"
-        description="策略启动后，这里将显示持仓、现价、浮盈与加仓阶梯进度"
+        description="策略启动后，这里将显示止盈档位、在仓时长与加仓阶梯进度"
       />
     )
   }
@@ -102,38 +120,30 @@ export function RuntimePanel({ strategy }: { strategy: StrategyItem }) {
     )
   }
 
-  const price = data.price > 0 ? data.price : undefined
+  const price = data.price > 0 ? data.price : null
   const avg = st.avg_entry_price || st.entry_price
   const inPos = !!st.in_position
   const isShort = st.direction === 'short' || st.direction === 'SHORT'
-  const isContract = strategy.market_type !== 'spot' && strategy.category !== 'spot'
+  // 现价/均价/数量/方向与浮亏统一由顶部快照汇总卡展示，本面板只保留运行态字段，
+  // 不再重复取数或渲染，避免两处口径分叉。
 
-  // 浮盈：现价 vs 均价。小仓位下百分比两位小数会吞掉数值（0.0029 BTC ×
-  // $1 价差 = $0.003 = 0.0004%），主显美元金额（自适应精度），百分比挪角标。
-  let pnlPct: number | null = null
-  let pnlAmt: number | null = null
-  if (inPos && price && avg && avg > 0) {
-    pnlPct = ((price - avg) / avg) * 100
-    pnlAmt = (price - avg) * (st.position_qty ?? 0)
-    if (isShort) {
-      pnlPct = -pnlPct
-      pnlAmt = -pnlAmt
-    }
-  }
+  // 止盈目标价：与持仓面板共用 deriveTakeProfitPlan（同一份真实配置），不在两处
+  // 各算一套。静态止盈 = 均价 ×(1±比例)；移动止盈取首档（最先触发）档位比例算
+  // 触发价，回撤比例是平仓触发条件而非目标价，故拆成「止盈位置 / 移动止盈回撤」。
+  const tp = deriveTakeProfitPlan({
+    side: isShort ? 'short' : st.direction ? 'long' : null,
+    avgPrice: avg ?? null,
+    markPrice: price,
+    inPosition: inPos,
+    tpMode: strategy.tp_mode,
+    takeProfitRatio: strategy.take_profit_ratio,
+    profitCallback: strategy.profit_callback,
+    tiers: strategy.moving_take_profit_tiers,
+  })
 
   const totalTiers = st.total_add_tiers ?? 0
   const triggered = st.add_positions_triggered ?? 0
   const ladderPct = totalTiers > 0 ? Math.min(100, (triggered / totalTiers) * 100) : 0
-
-  // 现货只有买入持仓（无杠杆做空语义），方向标签用"买入"；"做多/做空"是合约口径。
-  const dirLabel = !inPos ? '空仓' : isContract ? (isShort ? '做空' : '做多') : '买入'
-
-  // 美元金额自适应精度：大额 2 位小数，小额放到 6 位，避免 "$0.00" 假零。
-  const fmtUsdSigned = (v: number): string => {
-    const a = Math.abs(v)
-    const digits = a >= 100 ? 2 : a >= 1 ? 3 : 6
-    return `${v < 0 ? '-' : '+'}$${a.toFixed(digits)}`
-  }
 
   return (
     <div className="space-y-3">
@@ -153,31 +163,18 @@ export function RuntimePanel({ strategy }: { strategy: StrategyItem }) {
         </div>
       )}
 
-      {/* KPI 行 */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
-        <PanelStat
-          label="持仓方向"
-          value={dirLabel}
-          valueColor={!inPos ? 'text-muted-foreground' : isShort ? 'text-quant-red' : 'text-quant-green'}
-        />
-        <PanelStat
-          label="持仓数量"
-          value={
-            inPos
-              ? (st.position_qty ?? st.quantity ?? 0).toLocaleString('en-US', { maximumFractionDigits: 6 })
-              : '-'
-          }
-        />
-        <PanelStat label="持仓均价" value={inPos && avg ? fmtPrice(avg) : '-'} />
-        <PanelStat label="现价" value={price ? fmtPrice(price) : '获取中...'} valueColor="text-quant-gold" />
-        <PanelStat
-          label="浮动盈亏"
-          value={pnlAmt != null && pnlAmt !== 0 ? fmtUsdSigned(pnlAmt) : pnlPct != null ? fmtPct(pnlPct) : '-'}
-          valueColor={pnlAmt == null || pnlAmt === 0 ? (pnlPct == null ? undefined : pnlPct >= 0 ? 'text-quant-green' : 'text-quant-red') : pnlAmt >= 0 ? 'text-quant-green' : 'text-quant-red'}
-          hint={pnlPct != null ? `${fmtPct(pnlPct)}${isContract ? ' · 按杠杆放大' : ''}` : undefined}
-        />
-        <PanelStat label="在仓时长" value={inPos ? holdingDuration(strategy.updated_at) : '-'} />
-      </div>
+      {/* 运行态字段：止盈与回撤拆卡，价格统一精度，时长实时计时 */}
+      {showTakeProfitStats && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <PanelStat label="止盈位置" value={fmtPrice(tp.target)} hint={tp.basisFull || undefined} />
+          <PanelStat
+            label="移动止盈回撤"
+            value={tp.drawback != null ? `${(tp.drawback * 100).toFixed(0)}%` : '—'}
+            hint={tp.drawback != null ? '触发后按回撤平仓' : '静态止盈无回撤档'}
+          />
+          <PanelStat label="在仓时长" value={inPos ? holding : '—'} />
+        </div>
+      )}
 
       {/* 加仓阶梯进度 + 距离 */}
       <div className="rounded-lg bg-quant-bg border border-quant-border p-3 space-y-2">
@@ -196,19 +193,12 @@ export function RuntimePanel({ strategy }: { strategy: StrategyItem }) {
             style={{ width: `${ladderPct}%` }}
           />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+        <div className="grid grid-cols-1 gap-2 pt-1">
           <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <Crosshair className="w-3 h-3 text-quant-gold" />
             下一档补仓距离
             <span className="ml-auto font-mono text-foreground">
               {data.next_add_distance_pct != null ? `${data.next_add_distance_pct.toFixed(2)}%` : '-'}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-            <Target className="w-3 h-3 text-quant-gold" />
-            止盈距离
-            <span className="ml-auto font-mono text-foreground">
-              {data.take_profit_distance_pct != null ? `${data.take_profit_distance_pct.toFixed(2)}%` : '-'}
             </span>
           </div>
         </div>
@@ -220,7 +210,7 @@ export function RuntimePanel({ strategy }: { strategy: StrategyItem }) {
       {/* G1 手动操控区（币富 #23/#24/#25/#28）：后端 RuntimeStatus 透出
           add_position_enabled = CRA 引擎实例才挂载（经典指标策略无此能力）。 */}
       {st.add_position_enabled !== undefined && (
-        <ManualActionPanel strategy={strategy} status={st} price={price} />
+        <ManualActionPanel strategy={strategy} status={st} price={price ?? undefined} />
       )}
 
       {/* 底部信息行：最近信号 + 已收 K 线 */}

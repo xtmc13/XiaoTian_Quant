@@ -161,6 +161,12 @@ func (s *BaseCRAStrategy) Start(params map[string]any) error {
 		}
 		s.restoreAggregateLocked(q, v, side)
 	}
+	// 在仓锚点随重建一并恢复：handler 按成交账本注入的「本轮首笔成交时刻」
+	// （Unix 毫秒），未注入（聚合兜底/账本无时刻）保持 0——前端「在仓时长」
+	// 显示「—」，不拿策略配置更新时间冒充持仓时长。
+	if ot, ok := params["restored_position_open_time"].(float64); ok && ot > 0 && s.state.InPosition {
+		s.state.OpenedAtMs = int64(ot)
+	}
 
 	s.running = true
 	s.logger.Info("cra strategy started", "symbol", s.symbol, "type", s.name, "market", p.MarketType)
@@ -231,6 +237,11 @@ func (s *BaseCRAStrategy) RuntimeStatus() map[string]any {
 			m["avg_entry_price"] = st.AvgEntryPrice
 			m["position_qty"] = st.TotalQty
 			m["position_cost"] = st.TotalCost
+			// 在仓时长按首笔成交时刻起算（CRAState.OpenedAtMs）；聚合重建/重启
+			// 恢复没有逐笔时刻时保持无键，前端显示「—」。
+			if st.OpenedAtMs > 0 {
+				m["position_open_time"] = st.OpenedAtMs
+			}
 			// open_lots = 分档记账的当前档数（0=聚合/旧态未分档）。
 			m["open_lots"] = len(st.Lots)
 			// F 片燃烧斩仓触发状态：只在对应开关启用时透出（默认双关不新增

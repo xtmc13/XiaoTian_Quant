@@ -1,6 +1,7 @@
 import type { StrategyItem, AddPositionItem, MovingTPTier } from '@/types'
-import { cn, formatCurrency } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { decimalToPercent, PERCENTAGE_FIELD_THRESHOLDS } from '@/lib/craPercentUtils'
+import { buildSnapshot, derivePositionMetrics, fmtMoney, fmtPnl, fmtPct, pnlTone } from '@/lib/positionMetrics'
 import { isCRAStrategyType } from '@/lib/strategyUtils'
 import { RuntimePanel } from './RuntimePanel'
 import {
@@ -86,13 +87,11 @@ export function StrategyDetailPanel({
 }: StrategyDetailPanelProps) {
   const s = strategy
   const config = safeJsonParse(s.config_json)
-  const pnl = s.total_pnl ?? 0
-  const pnlPct = s.total_pnl_percent ?? 0
   const isContract = s.market_type !== 'spot' && s.category !== 'spot'
-  // P1-5 资金三件套：收益率 = (当前权益 - 初始资金) / 初始资金。
-  const initial = s.initial_capital ?? 0
-  const equity = s.current_equity
-  const returnPct = initial > 0 && equity != null ? ((equity - initial) / initial) * 100 : null
+  // 与 BotsCenter 详情共用同一快照模型，避免两处口径分叉。
+  // 本面板无 runtime 行情，行情相关字段为 null，展示为「—」。
+  const snapshot = buildSnapshot(s, null)
+  const metrics = derivePositionMetrics(snapshot)
   const craType = isCRAStrategyType(s.strategy_type || s.type || '')
 
   return (
@@ -178,30 +177,29 @@ export function StrategyDetailPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-5">
+          <StatBox icon={Wallet} label="占用保证金" value={fmtMoney(snapshot.margin)} />
+          {isContract && (
+            <StatBox icon={Wallet} label="名义仓位（按均价）" value={fmtMoney(snapshot.notional)} />
+          )}
           <StatBox
-            icon={Wallet}
-            label="初始资金"
-            value={s.initial_capital != null ? `$${formatCurrency(s.initial_capital)}` : '-'}
+            icon={(snapshot.realizedPnl ?? 0) < 0 ? TrendingDown : TrendingUp}
+            label="已实现盈亏（扣费后）"
+            value={fmtPnl(snapshot.realizedPnl)}
+            valueColor={pnlTone(snapshot.realizedPnl)}
+          />
+          <StatBox icon={Activity} label="当前权益" value={fmtMoney(snapshot.equity)} />
+          <StatBox
+            icon={(snapshot.unrealizedPnl ?? 0) < 0 ? TrendingDown : TrendingUp}
+            label="浮动盈亏（扣费后）"
+            value={fmtPnl(snapshot.unrealizedPnl)}
+            valueColor={pnlTone(snapshot.unrealizedPnl)}
           />
           <StatBox
-            icon={Activity}
-            label="当前权益"
-            value={s.current_equity != null ? `$${formatCurrency(s.current_equity)}` : '-'}
-          />
-          <StatBox
-            icon={returnPct != null && returnPct >= 0 ? TrendingUp : TrendingDown}
-            label="收益率"
-            value={returnPct != null ? `${returnPct >= 0 ? '+' : ''}${returnPct.toFixed(2)}%` : '—'}
-            valueColor={
-              returnPct == null ? undefined : returnPct >= 0 ? 'text-quant-green' : 'text-quant-red'
-            }
-          />
-          <StatBox
-            icon={pnl >= 0 ? TrendingUp : TrendingDown}
-            label="累计盈亏"
-            value={pnl !== 0 ? `${pnl >= 0 ? '+' : ''}$${formatCurrency(pnl)} (${pnlPct.toFixed(2)}%)` : '-'}
-            valueColor={pnl >= 0 ? 'text-quant-green' : pnl < 0 ? 'text-quant-red' : undefined}
+            icon={(metrics.roiOnMargin ?? 0) >= 0 ? TrendingUp : TrendingDown}
+            label="收益率 ÷ 保证金"
+            value={fmtPct(metrics.roiOnMargin, true)}
+            valueColor={pnlTone(metrics.roiOnMargin)}
           />
         </div>
       </div>

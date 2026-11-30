@@ -6,24 +6,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/xiaotian-quant/gateway/internal/metrics"
 	"github.com/xiaotian-quant/gateway/internal/portfolio"
 	"github.com/xiaotian-quant/gateway/internal/store"
-	"github.com/xiaotian-quant/gateway/spa"
 )
-
-func Index(c *gin.Context) {
-	html, err := spa.IndexHTML()
-	if err != nil {
-		c.Status(http.StatusInternalServerError)
-		return
-	}
-	c.Header("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0, s-maxage=0")
-	c.Header("Pragma", "no-cache")
-	c.Header("Expires", "0")
-	c.Data(http.StatusOK, "text/html; charset=utf-8", html)
-}
 
 func StartBackgroundTasks() {
 	// Portfolio snapshot recorder (every 60s)

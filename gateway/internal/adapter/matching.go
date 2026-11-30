@@ -1,15 +1,9 @@
-//go:build !cgo || !xtengine
-// +build !cgo !xtengine
-
-// Pure-Go matching engine (price-time priority) — the development/test fallback.
-// Activated whenever the xtengine tag is absent (with or without CGO);
-// production builds select the Rust FFI bridge (cgo_bridge.go) with
-// `-tags xtengine` + CGO_ENABLED=1 + a prebuilt libxt_matching.
-// Behavior is aligned with the Rust FFI version
-// (gateway/internal/adapter/../engine/src/ffi.rs): identical
-// JSON result/snapshot/trade format, plus exchange-like balance enforcement —
-// when a BalanceProvider is wired, orders are validated against available
-// funds (insufficient → reject or partial fill, never a negative balance).
+// Pure-Go matching engine (price-time priority) — the local fallback used when
+// no standalone Rust matching service is configured via MATCHING_ENDPOINT.
+// Result/snapshot/trade format matches the gRPC Rust service wire format, plus
+// exchange-like balance enforcement: when a BalanceProvider is wired, orders
+// are validated against available funds (insufficient → reject or partial
+// fill, never a negative balance).
 
 package adapter
 
@@ -22,7 +16,8 @@ import (
 )
 
 // MatchingEngine is a pure-Go order matching engine (price-time priority).
-// It is used by development builds unless the Rust bridge is enabled.
+// It is the local fallback when the standalone Rust matching service is unreachable
+// or MATCHING_ENDPOINT is unset.
 type MatchingEngine struct {
 	symbol string
 	mu     sync.Mutex

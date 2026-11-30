@@ -341,9 +341,13 @@ func TestMACDTunablesFlowIntoGate(t *testing.T) {
 	if IndicatorConfirmedWithTunables(bars, true, "15m", "macd", SideLong, MACDTunables{Fast: 3, Slow: 6, Signal: 2}, EMATunables{}) {
 		t.Error("custom tunables macd gate should not confirm on the cross series")
 	}
-	// close 语义不变：不额外监测，直接放行。
-	if !IndicatorConfirmedWithTunables(nil, true, "close", "macd", SideLong, MACDTunables{}, EMATunables{}) {
-		t.Error("period=close must pass through")
+	// close 跟随主周期工作 bar 评估：金叉序列与显式周期同口径确认。
+	if !IndicatorConfirmedWithTunables(bars, true, "close", "macd", SideLong, MACDTunables{}, EMATunables{}) {
+		t.Error("period=close should evaluate on working bars and confirm golden cross")
+	}
+	// 空序列（暖机不足）指标不确认，不放行。
+	if IndicatorConfirmedWithTunables(nil, true, "close", "macd", SideLong, MACDTunables{}, EMATunables{}) {
+		t.Error("period=close on empty bars must not pass through")
 	}
 }
 

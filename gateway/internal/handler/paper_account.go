@@ -2,7 +2,9 @@ package handler
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xiaotian-quant/gateway/internal/model"
@@ -32,16 +34,29 @@ func PaperAccountSet(c *gin.Context) {
 	if body.Enabled != nil {
 		pe.SetEnabled(*body.Enabled)
 	}
+	// resetLedger 标记本次请求是否清空了账户（持仓/余额归零）：清空后必须把
+	// 账本基线推到当前时刻，否则 xt_orders 里的历史 paper 成交会继续被当成
+	// 现存持仓（2026-11-28 实证：账本净额 7.042 SOL、账户背书 0.025 SOL）。
+	resetLedger := false
 	if body.Balance != nil {
 		if *body.Balance < 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "balance 不能为负数"})
 			return
 		}
 		pe.SetBalance(*body.Balance)
+		resetLedger = true
 	} else if body.Reset {
 		// 仅重置：按当前余额清空持仓/挂单
 		if b, ok := pe.GetAccount()["balance"].(float64); ok {
 			pe.SetBalance(b)
+			resetLedger = true
+		}
+	}
+	if resetLedger {
+		if err := store.SavePaperResetAt(time.Now().UnixMilli()); err != nil {
+			log.Printf("[Paper] 账本重置基线落盘失败: %v", err)
+		} else {
+			log.Printf("[Paper] 账本重置基线已推进: 该时刻之前的 paper 成交不再计入持仓/绩效（运行中的策略仍按旧仓位走，重启后按账户背书对齐）")
 		}
 	}
 	acc := pe.GetAccount()

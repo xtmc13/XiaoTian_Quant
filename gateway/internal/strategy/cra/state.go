@@ -3,6 +3,7 @@ package cra
 import (
 	"math"
 	"strings"
+	"time"
 )
 
 // PositionSide describes the current holding direction.
@@ -43,6 +44,12 @@ type CRAState struct {
 	TriggerHighPrice float64
 	WaterfallPaused  bool
 	HighestProfitPct float64 // tracked for moving take-profit
+
+	// OpenedAtMs 本轮持仓的首笔成交时刻（Unix 毫秒），供「在仓时长」按真实成交
+	// 起算——不用策略配置的 updated_at 冒充持仓时长。首笔成交前/聚合重建与
+	// 重启恢复路径（restoreLotsLocked 无逐笔成交时刻）保持 0，RuntimeStatus
+	// 此时不透出 position_open_time，前端显示「—」而不是编一个时长。
+	OpenedAtMs int64
 
 	// Lots 分档持仓（首档=首单，尾档=最近一笔补仓成交）。旧状态/聚合重建
 	// 没有分档时由 currentLots 按均价合成单档（tail/head_tail 退化为该档）。
@@ -139,6 +146,7 @@ func (s *CRAState) ResetForNextLoop() {
 	s.BurnGlobalFired = false
 	s.ManualAddCount = 0
 	s.EntryRejectedBarTime = 0
+	s.OpenedAtMs = 0
 	// AddPositionDisabled/EntryPaused（G1 手动操控开关）刻意不清：币富 #25
 	// "关闭补仓"与 #23"清仓后暂停订单"是跨循环的运行时干预，只随
 	// Reset（Stop/重启）恢复默认。
@@ -173,6 +181,8 @@ func (s *CRAState) RecordFill(price, qty float64, side SideBuySell) {
 		s.AvgEntryPrice = price
 		s.TotalQty = qty
 		s.TotalCost = price * qty
+		// 首笔成交即本轮持仓起点（补仓成交不覆盖，保持首档时刻）。
+		s.OpenedAtMs = time.Now().UnixMilli()
 	} else {
 		s.TotalCost += price * qty
 		s.TotalQty += qty
@@ -196,6 +206,10 @@ func (s *CRAState) RecordManualFill(price, qty float64) {
 	}
 	s.Lots = append(s.Lots, EntryLot{Price: price, Qty: qty, Manual: true})
 	s.TailPeakProfitPct = 0
+	if s.TotalQty == 0 {
+		// 手动补仓落在空仓态（平仓在途时到账）：按新开仓算本轮起点。
+		s.OpenedAtMs = time.Now().UnixMilli()
+	}
 	s.TotalCost += price * qty
 	s.TotalQty += qty
 	if s.TotalQty > 0 {

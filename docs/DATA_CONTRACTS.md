@@ -1,6 +1,6 @@
 # XiaoTianQuant 数据契约与分层边界
 
-> **状态说明（2026-11-19）**：默认生产构建通过 CGo 调用 Rust 撮合引擎。Go 仍负责账户账本、OMS、持久化和风险校验；余额限额及累计成交更新通过 FFI 传递。
+> **状态说明（2026-11-27）**：撮合内核以独立 Rust `matching-server` 进程提供，Go 网关经 gRPC（`matching.v1.MatchingEngine`，protobuf）接入；未配置端点或不可达时回退内置纯 Go 引擎。Go 仍负责账户账本、OMS、持久化和风险校验；余额限额及累计成交更新经 gRPC 消息传递。
 
 > 本文档定义 Rust(撮合) / Go(网关/账户) / TypeScript(前端) 三层之间的数据结构边界。
 > 目标：每层只持有自己应该持有的数据形态，禁止跨层类型泄漏。
@@ -12,7 +12,7 @@
 | 层级 | 职责 | 允许持有的数据 |
 |---|---|---|
 | **Rust Engine** | 高性能撮合、订单簿、仓位执行、信号处理 | 纯市场/订单/仓位/信号结构，不含用户、账户、UI 元数据 |
-| **Go Gateway** | 账户聚合、风控、策略编排、API 网关、持久化 | 业务 DTO、账户模型、风控上下文、与 Engine 的 FFI 边界类型 |
+| **Go Gateway** | 账户聚合、风控、策略编排、API 网关、持久化 | 业务 DTO、账户模型、风控上下文、与撮合服务的 gRPC 边界类型 |
 | **TS Frontend** | 用户界面、图表、配置面板、监控 | UI 模型、API 响应类型、组件 Props，不含原始密钥和内部执行细节 |
 
 ---
@@ -30,7 +30,7 @@ engine/src/
     position.rs   # Position — 引擎内部仓位
     execution.rs  # ExecutionEngine, EntryResult
     tpsl.rs       # TP/SL 配置与触发
-  ffi.rs          # C 接口，供 Go 调用
+  main.rs         # matching-server gRPC 服务入口（matching.v1.MatchingEngine）
 ```
 
 ### 2.2 数据形态规则
@@ -40,11 +40,11 @@ engine/src/
 - `Signal` 只描述"开/平/调仓"意图，不包含 UI 展示字段（如颜色、标签、AI reason 等）。
 - Rust 不持有账户账本或 API 密钥。`user_id` 仅作订单关联标识，Go 可按单传递可用 base/quote 限额供撮合约束。
 
-### 2.3 FFI 边界
+### 2.3 gRPC 边界
 
-- 当前 C ABI 以 JSON 字符串传递下单/撤单请求和结果；Go 用 `C.GoString` 接收后解析为业务 DTO。
-- Rust 返回订单状态、成交记录和双方累计成交量/VWAP；Go 负责 OMS 幂等回写与持久化。
-- 余额由 Go 账户账本读取，仅以可用 base/quote 限额传入单次撮合，不把余额账本迁入 Rust。
+- 下单/撤单/快照/成交记录以 protobuf 消息在 `matching.v1.MatchingEngine` 上传递；成交事件经服务端流 `SubscribeFillEvents` 推送。
+- Rust 撮合服务返回订单状态、成交记录和双方累计成交量/VWAP；Go 负责 OMS 幂等回写与持久化。
+- 余额由 Go 账户账本读取，仅以可用 base/quote 限额传入单次撮合，不把余额账本迁入撮合服务。
 
 ---
 
@@ -74,8 +74,8 @@ gateway/internal/
 
 ### 3.3 与 Rust 的边界
 
-- Go 通过 FFI 调用 Rust 时，先把自己的 `model.Order` / `model.Signal` 转换为 Rust FFI 结构。
-- Rust 返回的成交/仓位数据，由 Go 转换为 `model.TradeData` / `model.PositionData` 后再进入业务逻辑。
+- Go 调用撮合服务时，先把自己的 `model.Order` / `model.Signal` 转换为 gRPC 请求消息。
+- 撮合服务返回的成交/仓位数据，由 Go 转换为 `model.TradeData` / `model.PositionData` 后再进入业务逻辑。
 
 ### 3.4 与前端的边界
 

@@ -28,6 +28,8 @@ services:
       - SANDBOX_URL=http://sandbox:9000
       - CCXT_BRIDGE_URL=http://sandbox:8002
       - PYTHON_STRATEGY_URL=http://sandbox:8003
+      # 独立部署的 Rust 撮合内核 gRPC 服务；空串则网关回退本地纯 Go 引擎。
+      - MATCHING_ENDPOINT=${MATCHING_ENDPOINT:-matching:50051}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-text}
       # API 文档（Swagger UI，默认开启；规范无敏感数据，生产可用 nginx 加访问控制）
@@ -70,6 +72,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      matching:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
@@ -77,6 +81,50 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+    networks:
+      - xiaotian
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+    container_name: xiaotian-web
+    ports:
+      - "5173:80"
+    depends_on:
+      - gateway
+    restart: unless-stopped
+    networks:
+      - xiaotian
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  matching:
+    build:
+      context: .
+      dockerfile: engine/Dockerfile
+    container_name: xiaotian-matching
+    expose:
+      - "50051"
+    environment:
+      - MATCHING_BIND=0.0.0.0:50051
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "50051"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     networks:
       - xiaotian
     logging:

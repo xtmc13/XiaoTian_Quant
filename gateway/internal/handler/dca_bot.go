@@ -329,12 +329,21 @@ func DCABotStop(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !dcaBotIsRunning(rec.ID) {
+	switch {
+	case dcaBotIsRunning(rec.ID):
+		if err := DCASvc.StopBot(rec.ID, "stopped"); err != nil {
+			dcaBotError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	case rec.Status == "running":
+		// 悬挂态：DB 记 running 但进程内未驱动（重启恢复失败）。直接把持久态
+		// 收口为 stopped，避免停止按钮被"内存未运行"判 409 卡死。
+		if err := dcaBotRepo.UpdateStatus(rec.ID, "stopped"); err != nil {
+			dcaBotError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	default:
 		dcaBotError(c, http.StatusConflict, "机器人未在运行")
-		return
-	}
-	if err := DCASvc.StopBot(rec.ID, "stopped"); err != nil {
-		dcaBotError(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"stopped": true, "id": rec.ID})

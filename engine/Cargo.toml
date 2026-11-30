@@ -6,12 +6,24 @@ description = "XiaoTianQuant matching engine — price-time priority order book 
 
 [lib]
 name = "xt_matching"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "matching-server"
+path = "src/main.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
+# gRPC 独立服务：tonic 框架 + protobuf 编解码
+tonic = "0.13"
+prost = "0.13"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "signal"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+
+[build-dependencies]
+tonic-build = "0.13"
 
 [profile.release]
 opt-level = 3

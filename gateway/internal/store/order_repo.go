@@ -285,11 +285,19 @@ func (r *OrderRepo) ListFilledByClientOIDPrefix(prefix, symbol string, limit int
 // 与本函数净额符号严格一致）。
 func NetFilledByStrategy(strategyID, symbol string) (netQty, entryVWAP float64, err error) {
 	prefix := "sig:" + strategyID + ":%"
-	rows, err := db.Query(
-		`SELECT side, COALESCE(SUM(filled),0), COALESCE(SUM(filled*avg_fill_price),0)
+	// 模拟盘重置基线（store.PaperResetAtMs）：重置账户会清空 paper 持仓，账本
+	// 不随之清空——基线之前的 paper 成交一律不计入，两边从同一时刻重新记账；
+	// live 成交（exchange<>paper）不受影响。
+	q := `SELECT side, COALESCE(SUM(filled),0), COALESCE(SUM(filled*avg_fill_price),0)
 		 FROM xt_orders WHERE client_oid LIKE $1 AND UPPER(symbol)=UPPER($2)
-		 AND status='FILLED' AND filled>0 AND avg_fill_price>0 GROUP BY side`,
-		prefix, symbol)
+		 AND status='FILLED' AND filled>0 AND avg_fill_price>0`
+	args := []any{prefix, symbol}
+	if since := PaperResetAtMs(); since > 0 {
+		q += fmt.Sprintf(` AND (COALESCE(exchange,'') <> 'paper' OR COALESCE(updated_at,0) >= $%d)`, len(args)+1)
+		args = append(args, float64(since))
+	}
+	q += ` GROUP BY side`
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -327,6 +335,9 @@ type OrderFill struct {
 	Filled       float64 `json:"filled"`
 	AvgFillPrice float64 `json:"avg_fill_price"`
 	ClientOID    string  `json:"client_oid"`
+	// UpdatedAt 成交落地时刻（Unix 毫秒，同 xt_orders.updated_at 口径）：
+	// 供「在仓时长」按真实首笔成交起算，重启重建也不丢锚点。
+	UpdatedAt float64 `json:"updated_at"`
 }
 
 // FilledOrdersByStrategy 按成交时间升序返回策略的已成交明细（归属口径同
@@ -335,12 +346,18 @@ type OrderFill struct {
 // 由策略侧重放（cra.RebuildLotsFromFills）。
 func FilledOrdersByStrategy(strategyID, symbol string) ([]OrderFill, error) {
 	prefix := "sig:" + strategyID + ":%"
-	rows, err := db.Query(
-		`SELECT side, filled, avg_fill_price, COALESCE(client_oid,'') FROM xt_orders
+	// 与 NetFilledByStrategy 同口径：按模拟盘重置基线过滤 paper 成交，保证
+	// 分档重建（RebuildLotsFromFills）与聚合净额看到的是同一份成交。
+	q := `SELECT side, filled, avg_fill_price, COALESCE(client_oid,''), COALESCE(updated_at,0) FROM xt_orders
 		 WHERE client_oid LIKE $1 AND UPPER(symbol)=UPPER($2)
-		 AND status='FILLED' AND filled>0 AND avg_fill_price>0
-		 ORDER BY updated_at ASC, created_at ASC, id ASC`,
-		prefix, symbol)
+		 AND status='FILLED' AND filled>0 AND avg_fill_price>0`
+	args := []any{prefix, symbol}
+	if since := PaperResetAtMs(); since > 0 {
+		q += fmt.Sprintf(` AND (COALESCE(exchange,'') <> 'paper' OR COALESCE(updated_at,0) >= $%d)`, len(args)+1)
+		args = append(args, float64(since))
+	}
+	q += ` ORDER BY updated_at ASC, created_at ASC, id ASC`
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +365,7 @@ func FilledOrdersByStrategy(strategyID, symbol string) ([]OrderFill, error) {
 	var out []OrderFill
 	for rows.Next() {
 		var f OrderFill
-		if err := rows.Scan(&f.Side, &f.Filled, &f.AvgFillPrice, &f.ClientOID); err != nil {
+		if err := rows.Scan(&f.Side, &f.Filled, &f.AvgFillPrice, &f.ClientOID, &f.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -356,49 +373,97 @@ func FilledOrdersByStrategy(strategyID, symbol string) ([]OrderFill, error) {
 	return out, rows.Err()
 }
 
+// PaperPnLBreakdown 是策略模拟盘绩效的完整明细，供列表接口对齐前端单一持仓
+// 快照模型（web/src/lib/positionMetrics.ts）。所有字段均来自成交账本逐笔计提，
+// 不填任何估算值：资金费 paper 未结算，真实就是 0。
+type PaperPnLBreakdown struct {
+	NetQty     float64 // 净持仓（带符号，负数 = 净空）
+	AvgCost    float64 // 账本平均成本
+	Realized   float64 // 已平仓扣费后净额（平仓手续费归此）
+	Unrealized float64 // 在仓扣费后净额（开仓手续费摊入此）
+	TotalPnl   float64 // = Realized + Unrealized
+	OpenFee    float64 // 开仓手续费合计
+	CloseFee   float64 // 平仓手续费合计
+	TotalFees  float64 // = OpenFee + CloseFee
+	FundingFee float64 // paper 未结算，真实为 0
+	HasTrades  bool    // 无成交记录时为 false
+}
+
 // StrategyPaperPnL 按成交账本（client_oid "sig:<id>:" 打标）用平均成本法逐笔
-// 匹配，计算策略实例的模拟盘绩效：已实现盈亏 + 现价×净持仓的浮动盈亏 −
-// 双边手续费（feeRate，与 paper 账户结算同口径，2026-10-04 补扣——此前
-// 显示盈亏高于账户实际，交易越多偏差越大）。
+// 匹配，计算策略实例的模拟盘绩效。返回的 realized 为已平仓扣费后净额，
+// unrealized 为在仓扣费后净额（开仓手续费摊入浮动），total 为两者合计。
+// 手续费按 feeRate 双边计提（与 paper 账户结算同口径）；资金费 paper 暂未
+// 结算，按 0 预留。
 // allowShort=true（合约）时支持双向：SELL 开/加空、BUY 平空，盈亏按
 // (开空价−价)×量计；现货策略保持净多口径，超出持仓的 SELL 被保护性忽略
 // （对账/重建行防卖穿）。
 // ok=false 表示无任何成交记录（调用方不应覆盖既有展示值）。
 func StrategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, allowShort bool) (netQty, avgCost, realized, unrealized, totalPnl float64, ok bool) {
+	n, a, r, u, t, _, _, has := strategyPaperPnL(strategyID, symbol, markPrice, feeRate, allowShort)
+	return n, a, r, u, t, has
+}
+
+// StrategyPaperPnLBreakdown 返回与 StrategyPaperPnL 完全同口径的完整明细，
+// 额外透出费用拆分，供列表接口补齐前端持仓快照的 total_fees / funding_fee。
+func StrategyPaperPnLBreakdown(strategyID, symbol string, markPrice, feeRate float64, allowShort bool) PaperPnLBreakdown {
+	n, a, r, u, t, openFee, closeFee, has := strategyPaperPnL(strategyID, symbol, markPrice, feeRate, allowShort)
+	return PaperPnLBreakdown{
+		NetQty: n, AvgCost: a, Realized: r, Unrealized: u, TotalPnl: t,
+		OpenFee: openFee, CloseFee: closeFee, TotalFees: openFee + closeFee,
+		FundingFee: 0, // paper 未结算，非估算值
+		HasTrades:  has,
+	}
+}
+
+// strategyPaperPnL 是唯一的账本计算核心（两个导出函数共用），保证列表接口
+// 与绩效测试绝不出现两套口径。命名返回值额外带出 openFee / closeFee。
+func strategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, allowShort bool) (netQty, avgCost, realized, unrealized, totalPnl, openFee, closeFee float64, ok bool) {
 	prefix := "sig:" + strategyID + ":%"
-	rows, err := db.Query(`SELECT side, filled, avg_fill_price FROM xt_orders
-		WHERE client_oid LIKE $1 AND UPPER(symbol)=UPPER($2) AND status='FILLED' AND filled>0 AND avg_fill_price>0
-		ORDER BY updated_at ASC, created_at ASC, id ASC`, prefix, symbol)
+	// 绩效口径同样受模拟盘重置基线约束：重置前的 paper 成交已不在账户里，
+	// 其净持仓/已实现/手续费都不能再进 KPI（2026-11-28「幽灵仓位」实证）。
+	q := `SELECT side, filled, avg_fill_price FROM xt_orders
+		WHERE client_oid LIKE $1 AND UPPER(symbol)=UPPER($2) AND status='FILLED' AND filled>0 AND avg_fill_price>0`
+	args := []any{prefix, symbol}
+	if since := PaperResetAtMs(); since > 0 {
+		q += fmt.Sprintf(` AND (COALESCE(exchange,'') <> 'paper' OR COALESCE(updated_at,0) >= $%d)`, len(args)+1)
+		args = append(args, float64(since))
+	}
+	q += ` ORDER BY updated_at ASC, created_at ASC, id ASC`
+	rows, err := db.Query(q, args...)
 	if err != nil {
-		return 0, 0, 0, 0, 0, false
+		return 0, 0, 0, 0, 0, 0, 0, false
 	}
 	defer rows.Close()
-	totalFee := 0.0
+	// 手续费分摊（2026-11-28 口径）：平仓手续费归已实现盈亏，开仓手续费归浮动盈亏。
+	// 资金费当前 paper 未结算，按 0 预留；total = 已实现净额 + 浮动净额。
+	// openFee / closeFee 为命名返回值（零值即 0），此处不重复声明。
 	for rows.Next() {
 		var side string
 		var qty, price float64
 		if rows.Scan(&side, &qty, &price) != nil {
-			return 0, 0, 0, 0, 0, false
+			return 0, 0, 0, 0, 0, 0, 0, false
 		}
 		ok = true
 		switch strings.ToUpper(side) {
 		case "BUY":
-			totalFee += price * qty * feeRate
 			if netQty < 0 && allowShort {
 				// 平空：低价买回盈利。
 				closeQty := qty
 				if closeQty > -netQty {
 					closeQty = -netQty
 				}
+				closeFee += price * closeQty * feeRate // 平仓费归已实现
 				realized += (avgCost - price) * closeQty
 				netQty += closeQty
 				if rest := qty - closeQty; rest > 0 {
 					// 超出部分转为开多。
+					openFee += price * rest * feeRate // 开仓费归浮动
 					newQty := netQty + rest
 					avgCost = (avgCost*netQty + price*rest) / newQty
 					netQty = newQty
 				}
 			} else {
+				openFee += price * qty * feeRate // 开仓费归浮动
 				newQty := netQty + qty
 				if newQty > 0 {
 					avgCost = (avgCost*netQty + price*qty) / newQty
@@ -408,18 +473,18 @@ func StrategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 		case "SELL":
 			if netQty > 0 {
 				sellQty := qty
-				if !allowShort && sellQty > netQty {
-					sellQty = netQty // 现货超卖保护（对账/重建行不卖穿）
+				if sellQty > netQty {
+					sellQty = netQty // 平仓量截断到现有多仓（现货防卖穿；合约超出部分转开空）
 				}
 				if sellQty > 0 {
-					totalFee += price * sellQty * feeRate
+					closeFee += price * sellQty * feeRate // 平仓费归已实现
 					realized += (price - avgCost) * sellQty
 					netQty -= sellQty
 				}
 				if allowShort {
 					if rest := qty - sellQty; rest > 0 {
 						// 多余部分开空。
-						totalFee += price * rest * feeRate
+						openFee += price * rest * feeRate // 开仓费归浮动
 						newShort := -netQty + rest
 						avgCost = (avgCost*(-netQty) + price*rest) / newShort
 						netQty = -newShort
@@ -427,7 +492,7 @@ func StrategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 				}
 			} else if allowShort {
 				// 开空/加空。
-				totalFee += price * qty * feeRate
+				openFee += price * qty * feeRate // 开仓费归浮动
 				newShort := -netQty + qty
 				avgCost = (avgCost*(-netQty) + price*qty) / newShort
 				netQty = -newShort
@@ -441,6 +506,9 @@ func StrategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 	case netQty < -1e-12 && markPrice > 0:
 		unrealized = (avgCost - markPrice) * (-netQty) // 空单：价跌盈利
 	}
-	totalPnl = realized + unrealized - totalFee
-	return netQty, avgCost, realized, unrealized, totalPnl, ok
+	// 已实现/浮动均为扣费后净额；资金费预留 0。total = 已实现净额 + 浮动净额。
+	realized -= closeFee
+	unrealized -= openFee
+	totalPnl = realized + unrealized
+	return netQty, avgCost, realized, unrealized, totalPnl, openFee, closeFee, ok
 }

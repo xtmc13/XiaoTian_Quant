@@ -55,7 +55,7 @@ docker compose ps
 docker compose logs -f gateway
 ```
 
-访问 `http://localhost:8080` 即可打开 Web UI。
+访问 `http://localhost:5173` 打开 Web UI（前端 nginx 容器；`/api`、`/ws` 反代到 gateway:8080）。后端仅提供 API / WebSocket，不再内嵌前端。
 
 ---
 
@@ -130,24 +130,20 @@ docker compose -f docker-compose.prod.yml --profile nginx up -d
 ### 方案 B：手动二进制部署
 
 ```bash
-# 从仓库根目录构建前端、Rust 动态库和 Go 网关
+# 从仓库根目录构建前端产物(web/dist)与纯静态 Go 网关
 bash build.sh
 
-# 运行（Rust 动态库已由 build.sh 放入 dist）
+# Rust 撮合是独立进程，单独构建（cargo 在对应架构机器上执行）：
+cd engine && cargo build --release --bin matching-server
+
+# 运行网关；通过 MATCHING_ENDPOINT 指向撮合服务（未配置或不可达时回退内置纯 Go 引擎）
 export PORT=8080
 export GIN_MODE=release
+export MATCHING_ENDPOINT=127.0.0.1:50051
 ./dist/gateway
 ```
 
-> **arm64 服务器**：生产网关使用 CGo，必须同时构建匹配架构的 Rust 动态库和 Go 二进制。推荐使用对应架构的机器执行 `bash build.sh`，或下载 Release 页面提供的 `linux-arm64` 包；不能使用下方纯 Go 回退命令代替生产构建。
->
-> ```bash
-> # 仅限本地开发/排障：明确关闭 Rust 时使用 Go 撮合回退
-> BUILD_RUST=0 bash build.sh
-> ```
->
-> Release 页面同时提供 `xiaotianquant-<版本>-linux-arm64.tar.gz` 预编译包；
-> `install.sh` 在 aarch64 机器上会自动识别并下载该包。
+> **arm64 服务器**：Go 网关为纯静态构建（`CGO_ENABLED=0`），不依赖 C 工具链；Rust `matching-server` 需在目标架构（或对应交叉工具链）上构建。网关未配置 `MATCHING_ENDPOINT` 或撮合服务不可达时，自动回退内置纯 Go 撮合引擎。
 
 ### 方案 C：systemd 服务
 
@@ -183,16 +179,25 @@ sudo systemctl status xiaotian-gateway
 
 ### 多阶段构建
 
-本项目 Dockerfile 采用 3 阶段构建：
+前后端分离为两个镜像：
 
-1. **web-builder**: Node.js 编译 React 前端
-2. **go-builder**: Go 编译静态二进制
-3. **runtime**: 最小化 Alpine 镜像运行
+**后端 `Dockerfile`（纯 API / WebSocket）**
+1. go-builder: `CGO_ENABLED=0` 编译纯 Go 静态二进制（不内嵌 Rust 撮合库）
+2. runtime: 最小化 Alpine 镜像运行
+
+**前端 `web/Dockerfile`（nginx 静态托管）**
+1. Node.js 编译 React 前端到 `web/dist`
+2. nginx:alpine 托管静态文件，`/api`、`/ws` 反代到 gateway:8080
+
+**撮合 `engine/Dockerfile`（独立 gRPC 服务）**
+1. Rust 构建阶段编译 `matching-server`（tonic gRPC，`matching.v1.MatchingEngine`）
+2. alpine 运行时仅含二进制、证书与时区；内网暴露 50051，健康探测 `nc -z`
+3. 网关经 `MATCHING_ENDPOINT=matching:50051` 远程调用；未配置端点或远程不可用时回退本地纯 Go 引擎
 
 优化效果：
-- 最终镜像仅包含静态二进制和 CA 证书
-- 无源码、无构建工具、无 Node/Go 运行时
-- 镜像大小从 ~1GB 缩减至 ~30MB
+- 后端镜像仅包含纯 Go 静态二进制和 CA 证书，无源码、无 Node/Go 运行时、无内嵌 Rust 库
+- 前端镜像为纯 nginx + 静态产物
+- 撮合内核独立成进程，与网关进程分离，可单独扩缩容与重启
 
 ### 构建缓存策略
 
@@ -206,8 +211,8 @@ DOCKER_BUILDKIT=1 docker build \
 
 ### 多架构镜像（amd64 / arm64）
 
-Dockerfile 的所有 base 镜像（`rust`、`node`、`golang`、`alpine`）均为官方多架构镜像；
-构建时 buildx 自动注入 `TARGETARCH`，Rust engine target 与 Go `GOARCH` 随之推导：
+各 Dockerfile 的 base 镜像（`rust`、`node`、`golang`、`alpine`）均为官方多架构镜像；
+构建时 buildx 自动注入 `TARGETARCH`，Rust matching target 与 Go `GOARCH` 随之推导：
 
 ```bash
 # 单架构 arm64（如 ARM 服务器 / Apple Silicon）
@@ -218,8 +223,8 @@ docker buildx build --platform linux/arm64 \
 docker buildx build --platform linux/amd64,linux/arm64 \
   -t <registry>/xiaotian-quant/gateway:latest --push .
 
-# 显式覆盖 Rust target（默认按 TARGETARCH 推导为 *-linux-musl，与 alpine 运行时匹配）
-docker buildx build --platform linux/arm64 \
+# matching 镜像可显式覆盖 Rust target（默认按 TARGETARCH 推导为 *-linux-musl，与 alpine 运行时匹配）
+docker buildx build -f engine/Dockerfile --platform linux/arm64 \
   --build-arg RUST_TARGET=aarch64-unknown-linux-musl ...
 ```
 
@@ -295,6 +300,7 @@ chmod +x build.sh
 | `CACHE_ENABLED` | 是否启用 Redis 缓存 | `false` |
 | `REDIS_URL` | Redis 连接 URL | 空 |
 | `SANDBOX_URL` | Python 沙箱地址 | `http://sandbox:9000` |
+| `MATCHING_ENDPOINT` | 独立部署的 Rust 撮合内核 gRPC 地址；空串则网关回退本地纯 Go 引擎 | compose 内 `matching:50051` |
 
 ---
 
@@ -371,11 +377,11 @@ docker compose logs gateway
 
 **Q: 前端页面 404**
 ```bash
-# 确认 spa 目录已嵌入
-docker compose exec gateway ls -la /app/spa/
+# 前端由独立 web（nginx）容器托管，确认其已启动
+docker compose logs web
 
-# 重新构建镜像
-docker compose build --no-cache gateway
+# 重新构建前端镜像
+docker compose build --no-cache web
 ```
 
 **Q: Sandbox 执行超时**

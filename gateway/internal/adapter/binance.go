@@ -419,6 +419,30 @@ func (b *BinanceAdapter) PlaceFuturesOrder(symbol, side, orderType string, price
 	return b.futuresRequest("POST", "/fapi/v1/order", params)
 }
 
+// ValidateFuturesOrder dry-runs a USDT-M futures order against the exchange's
+// /order/test endpoint: lot size, precision, min notional and account
+// permission are validated server-side, but no order is placed and no margin
+// is reserved.
+func (b *BinanceAdapter) ValidateFuturesOrder(symbol, side, orderType string, price, quantity float64, positionSide string) (map[string]any, error) {
+	qtyStr, priceStr, err := b.normalizeBinanceOrder(symbol, orderType, price, quantity, true)
+	if err != nil {
+		return nil, err
+	}
+	params := url.Values{}
+	params.Set("symbol", symbol)
+	params.Set("side", side)
+	params.Set("type", orderType)
+	params.Set("quantity", qtyStr)
+	if positionSide != "" {
+		params.Set("positionSide", positionSide)
+	}
+	if orderType == "LIMIT" {
+		params.Set("price", priceStr)
+		params.Set("timeInForce", "GTC")
+	}
+	return b.futuresRequest("POST", "/fapi/v1/order/test", params)
+}
+
 // SetLeverage changes the leverage of an existing USDT-M futures symbol.
 // Binance only allows this for symbols already in the account; the exchange
 // rejects out-of-range values, so the local check is just a sanity bound.
@@ -435,6 +459,32 @@ func (b *BinanceAdapter) SetLeverage(symbol string, leverage int) error {
 	params.Set("leverage", strconv.Itoa(leverage))
 	_, err := b.futuresRequest("POST", "/fapi/v1/leverage", params)
 	return err
+}
+
+// SetMarginMode changes the margin mode (CROSSED/ISOLATED) of an existing
+// USDT-M futures symbol. Binance only allows this while the symbol has no
+// open position; the local check just rejects unknown modes early.
+func (b *BinanceAdapter) SetMarginMode(symbol, marginMode string) error {
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	if symbol == "" {
+		return fmt.Errorf("symbol is required")
+	}
+	mm := strings.ToUpper(strings.TrimSpace(marginMode))
+	if mm != "CROSSED" && mm != "ISOLATED" {
+		return fmt.Errorf("margin mode must be CROSSED or ISOLATED, got %q", marginMode)
+	}
+	params := url.Values{}
+	params.Set("symbol", symbol)
+	params.Set("marginType", mm)
+	result, err := b.futuresRequest("POST", "/fapi/v1/marginType", params)
+	if err != nil {
+		// -4046 No need to change margin type：交易所当前已是目标模式，视为成功。
+		if code, ok := result["code"].(float64); ok && int(code) == -4046 {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func (b *BinanceAdapter) CancelOrder(symbol, orderID string) (map[string]any, error) {

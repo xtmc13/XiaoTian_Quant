@@ -1,35 +1,39 @@
 # XiaoTianQuant Matching Engine
 
-高性能 Rust 撮合引擎——价格-时间优先的订单簿匹配核心。
+高性能 Rust 撮合引擎——价格-时间优先的订单簿匹配核心，以独立 gRPC 服务部署。
 
 ## 技术栈
 
 - **语言**: Rust edition 2021
-- **序列化**: serde + serde_json
-- **构建**: cdylib + rlib，通过 C FFI 暴露给 Go (CGo)
+- **序列化**: serde + serde_json；gRPC 路径用 prost + tonic
+- **构建**: rlib 内核库 + 独立二进制 `matching-server`（gRPC 服务）
 - **优化**: LTO + strip，release profile 优化
+
+## 接入形态
+
+撮合内核编译为 `xt_matching` rlib，由独立二进制 `matching-server` 以 tonic 暴露
+`matching.v1.MatchingEngine` gRPC 服务；Go 网关经 gRPC 远程调用，一个进程按 symbol
+承载多个订单簿。契约见 `proto/matching/v1/matching.proto`，Go 侧远程实现见
+`gateway/internal/adapter/remote_engine.go`。
 
 ## 架构
 
 ```
 ┌─────────────────────────────────────────────┐
-│               Go Gateway (CGo)               │
-│  ┌──────────────────────────────────────┐   │
-│  │     MatchingEngine (cgo_bridge.go)   │   │
-│  │  engine_create / engine_submit_order │   │
-│  │  engine_cancel_order / engine_snapshot│  │
-│  │  engine_get_trades / engine_destroy  │   │
-│  └──────────────┬───────────────────────┘   │
-│                 │  C FFI                     │
+│               Go Gateway                     │
+│  ┌──────────────────────────────────────┐  │
+│  │  RemoteEngine (remote_engine.go)     │  │
+│  │  submit / cancel / snapshot / trades │  │
+│  └──────────────┬───────────────────────┘  │
 └─────────────────┼───────────────────────────┘
-                  │
+                  │  gRPC (matching.v1)
 ┌─────────────────▼───────────────────────────┐
-│           Rust Engine (libxt_matching)       │
+│           Rust matching-server               │
 │                                              │
-│  ┌──────────┐  ┌───────────┐  ┌──────────┐ │
-│  │ OrderBook │→│ Matching  │→│   FFI    │ │
-│  │ (BTreeMap)│  │  Engine   │  │ (ffi.rs) │ │
-│  └──────────┘  └───────────┘  └──────────┘ │
+│  ┌──────────┐  ┌───────────┐                │
+│  │ OrderBook │→│ Matching  │                │
+│  │ (BTreeMap)│  │  Engine   │                │
+│  └──────────┘  └───────────┘                │
 │                                              │
 │  - 价格-时间优先撮合                          │
 │  - O(1) 订单 ID 查找 (HashMap 索引)          │
@@ -44,7 +48,7 @@
 |------|------|------|
 | `OrderBook` | `orderbook.rs` | 双向订单簿，BTreeMap 按价格排序，HashMap 按 ID 索引 |
 | `MatchingEngine` | `matching.rs` | 撮合引擎，Limit/Market 订单，状态机 |
-| FFI Exports | `ffi.rs` | C ABI 导出 (engine_create/submit/cancel/snapshot/trades) |
+| `SignalExecutor` | `executor/` | 信号执行 / TP-SL / 持仓记录内核库 |
 
 ## 构建
 
@@ -55,41 +59,35 @@ cargo build
 # Release (LTO + strip, 用于生产)
 cargo build --release
 
-# 跨平台编译
-cargo build --release --target x86_64-unknown-linux-gnu
-cargo build --release --target x86_64-apple-darwin
-cargo build --release --target aarch64-apple-darwin
-cargo build --release --target x86_64-pc-windows-msvc
+# 独立 gRPC 服务二进制
+cargo build --bin matching-server
 
 # 基准测试
 cargo bench
 ```
 
-输出产物: `target/release/libxt_matching.so` (Linux) / `.dylib` (macOS) / `.dll` (Windows)
+输出产物:
 
-## 接口 (Go CGo 调用)
+- `target/<triple>/release/matching-server` —— 独立 gRPC 撮合服务
 
-```go
-// 创建引擎
-char* engine_create(const char* symbol);
+### gRPC 服务运行
 
-// 提交订单 (JSON)
-char* engine_submit_order(const char* json);
-// JSON: {"symbol":"BTC/USDT","side":"buy","order_type":"limit","price":50000,"quantity":0.1,"user_id":1}
-
-// 撤销订单
-char* engine_cancel_order(const char* symbol, unsigned long long order_id);
-
-// 快照
-char* engine_snapshot(const char* symbol, unsigned int depth);
-
-// 交易记录
-unsigned long long engine_trade_count(const char* symbol);
-char* engine_get_trades(const char* symbol, unsigned int limit);
-
-// 清理
-void engine_destroy(const char* symbol);
+```bash
+# 监听地址（默认 0.0.0.0:50051）
+MATCHING_BIND=0.0.0.0:50051 ./matching-server
 ```
+
+服务端流 `SubscribeFillEvents` 推送 maker/taker 累计成交与 VWAP；状态/方向字符串口径：
+
+- `side`: `buy` | `sell`
+- `order_type`: `limit` | `market`
+- `status`: `NEW` | `PARTIALLY_FILLED` | `FILLED` | `CANCELLED` | `REJECTED`
+
+### 容器化 / compose 接入
+
+- 镜像构建：`docker build -f engine/Dockerfile -t xiaotian-quant/matching:latest .`（构建上下文为仓库根，以便访问 `proto/`）。
+- `docker-compose.yml` 已内置 `matching` 服务（内网 50051，健康探测 `nc -z`）；网关通过 `MATCHING_ENDPOINT=matching:50051` 接入。
+- 网关侧未配置 `MATCHING_ENDPOINT` 时自动回退本地纯 Go 引擎；远程不可用时同样回退，避免撮合进程短暂不可用拖垮网关。
 
 ## 性能
 

@@ -2,7 +2,8 @@ package main
 
 import (
 	"net/http"
-	"path"
+	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xiaotian-quant/gateway/internal/community"
@@ -16,9 +17,6 @@ import (
 	"github.com/xiaotian-quant/gateway/internal/social"
 	"github.com/xiaotian-quant/gateway/internal/store"
 	"github.com/xiaotian-quant/gateway/internal/ws"
-	"github.com/xiaotian-quant/gateway/spa"
-	"os"
-	"strings"
 )
 
 // serverConfig exposes only the fields needed by route setup.
@@ -26,57 +24,15 @@ type serverConfig struct {
 	ServerMode string
 }
 
-// noStoreCache 禁缓存中间件：HTML 深链接回退 / sw.js / manifest 使用，
-// 保证发版后微信 webview 与普通浏览器立即拿到新资源（ stale 页面根因修复）。
-func noStoreCache(c *gin.Context) {
-	c.Header("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0")
-	c.Header("Pragma", "no-cache")
-	c.Header("Expires", "0")
-	c.Next()
-}
-
 // setupRoutes configures all Gin routes.
 // Public routes (no auth) are registered at the top level,
 // while private routes are under the /api group with AuthRequired middleware.
 func setupRoutes(r *gin.Engine, cfg *serverConfig) *gin.Engine {
-	// ── Embedded frontend SPA ──
-	// web/dist 构建产物经 gateway/spa 的 //go:embed 打入二进制；
-	// 非 /api、/ws 路径由 NoRoute 回退到 index.html（SPA 前端路由）。
-	// 缓存策略（微信 webview/浏览器强缓存导致"部署了看不到"的根因修复）：
-	//   - /assets/* 带内容 hash → 一年 immutable；
-	//   - HTML / sw.js / manifest → no-store，每次必须回源，保证发版即生效。
-	r.GET("/", handler.Index)
-	assets := r.Group("/assets", func(c *gin.Context) {
-		c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		c.Next()
-	})
-	assets.StaticFS("/", spa.AssetsFS())
-	r.GET("/favicon.svg", spa.ServeRootFile("favicon.svg"))
-	r.GET("/manifest.json", noStoreCache, spa.ServeRootFile("manifest.json"))
-	r.GET("/sw.js", noStoreCache, spa.ServeRootFile("sw.js"))
+	// ── Pure API backend ──
+	// 前后端分离：前端 SPA 独立构建，由 nginx/静态服务器托管；本服务只暴露
+	// /api、/ws、/debug、/metrics，其余未匹配路径一律 404，不再回退 index.html。
 	r.NoRoute(func(c *gin.Context) {
-		p := c.Request.URL.Path
-		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/ws") ||
-			strings.HasPrefix(p, "/debug/") || p == "/metrics" {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		// 带文件后缀的未匹配路径（深链接下相对资产 404 后会走到这里）直接 404，
-		// 不能返回 index.html——浏览器会把 HTML 当 JS/CSS 执行导致白屏。
-		if strings.Contains(path.Base(p), ".") {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		// 直接读 embed 文件返回。不能用 c.FileFromFS/FileServer：
-		// FileServer 的 redirect 修正会把它收到的原始请求路径（如 /trading/spot）
-		// 301 重定向掉，造成 ERR_TOO_MANY_REDIRECTS 无限循环。
-		data, err := spa.ReadFile("index.html")
-		if err != nil {
-			c.Status(http.StatusInternalServerError)
-			return
-		}
-		c.Header("Cache-Control", "no-store")
-		c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+		c.JSON(http.StatusNotFound, gin.H{"detail": "not found"})
 	})
 
 	api := r.Group("/api")

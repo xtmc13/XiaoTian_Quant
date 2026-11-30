@@ -464,6 +464,37 @@ func TestGridBotDeleteStopsRunningBot(t *testing.T) {
 	}
 }
 
+// 悬挂态收口：DB 记 running 但进程内未驱动（重启恢复失败，如现价偏离
+// 网格区间）时，停止按钮不应再被"内存未运行"判 409，而应把持久态收口
+// 为 stopped。
+func TestGridBotStopReconcilesOrphanRunning(t *testing.T) {
+	r, fake := setupGridRouter(t)
+	token := gridToken(t, 1)
+
+	w, created := gridCreateBot(t, r, token, validGridBody())
+	assertEq(t, w.Code, http.StatusOK, "create status")
+	id, _ := created["id"].(string)
+
+	// 模拟悬挂：DB 持久态置 running，内存 fake 未注册该实例。
+	if err := gridBotRepo.UpdateStatus(id, "running"); err != nil {
+		t.Fatalf("mark running: %v", err)
+	}
+
+	w, stopped := gridDo(t, r, http.MethodPost, "/api/grid/bots/"+id+"/stop", nil, token)
+	assertEq(t, w.Code, http.StatusOK, "stop orphan status")
+	if stopped["stopped"] != true {
+		t.Fatalf("stop orphan should return stopped=true: %v", stopped)
+	}
+	if fake.stopCount() != 0 {
+		t.Fatalf("orphan not in memory should not call StopBot, got %d", fake.stopCount())
+	}
+	rec, err := gridBotRepo.GetByID(id)
+	if err != nil || rec == nil {
+		t.Fatalf("get after stop: %v %v", err, rec)
+	}
+	assertTrue(t, rec.Status == "stopped", "persisted status after orphan stop")
+}
+
 // 详情聚合：trades 最多 100 条、snapshots 最多 200 条一并返回；
 // 运行中从 state_json 解析 open_orders。
 func TestGridBotDetailAggregatesTradesAndSnapshots(t *testing.T) {

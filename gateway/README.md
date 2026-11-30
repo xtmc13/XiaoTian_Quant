@@ -18,7 +18,7 @@ Go 后端网关——量化交易系统的核心业务中枢。
 gateway/
 ├── cmd/server/          # 服务入口、路由注册
 ├── internal/
-│   ├── adapter/         # 交易所适配器 + Rust CGo 撮合桥接（Go 实现仅作开发回退）
+│   ├── adapter/         # 交易所适配器 + 撮合引擎抽象（远程 gRPC 客户端 / 本地纯 Go 回退）
 │   ├── ai/              # AI 策略生成、多模型投票
 │   ├── arbitrage/       # 套利引擎
 │   ├── backtest/        # 事件驱动回测引擎
@@ -52,8 +52,9 @@ gateway/
 │   ├── watchdog/        # 健康检查
 │   ├── ws/              # WebSocket Hub
 │   └── model/           # 数据模型定义
-├── docs/openapi.yaml    # OpenAPI 规范
-└── spa/                 # 前端构建产物 (go:embed 嵌入)
+└── (纯 API / WebSocket，前端由独立 web 服务托管，不再内嵌)
+
+OpenAPI 规范见仓库根 `docs/api/openapi.yaml`。
 ```
 
 ## 快速开始
@@ -63,12 +64,12 @@ gateway/
 cp ../.env.example .env        # 修改你的配置
 # 或创建 config.yaml (支持 ${ENV_VAR} 语法)
 
-# 2. 生产构建（从仓库根目录；需要 Rust 和 C/C++ toolchain）
+# 2. 生产构建（从仓库根目录；网关为纯 Go 静态二进制，无需 C/C++ toolchain）
 cd ..
 bash build.sh
 ./dist/gateway
 
-# 仅本地开发时可显式选择 Go 撮合回退
+# 本地开发运行（未配置 MATCHING_ENDPOINT 时使用内置纯 Go 撮合回退）
 cd gateway
 CGO_ENABLED=0 go run ./cmd/server/
 ```
@@ -80,7 +81,7 @@ CGO_ENABLED=0 go run ./cmd/server/
 - WebSocket: `ws://localhost:8080/ws`
 - Prometheus metrics: `http://localhost:8080/metrics`
 
-OpenAPI 规范见 `docs/openapi.yaml`。
+OpenAPI 规范见仓库根 `docs/api/openapi.yaml`。
 
 ## 内置策略 (13 种)
 

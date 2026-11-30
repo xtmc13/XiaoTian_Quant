@@ -16,12 +16,12 @@ import (
 // isPaperExchangeName 同口径）。
 
 func seedMixedLedger(m *Manager) {
-	// 真实持仓合计 $67.73（实盘成交镜像）。
-	m.UpdatePosition(model.PositionData{ID: "BTCUSDT-BUY", Symbol: "BTCUSDT", Quantity: 0.0005, CurrentPrice: 100000, Exchange: "binance"})
-	m.UpdatePosition(model.PositionData{ID: "ETHUSDT-BUY", Symbol: "ETHUSDT", Quantity: 0.005, CurrentPrice: 3546, Exchange: "binance"})
-	// paper 持仓合计 $1177（含未打标的历史持仓：空 Exchange）。
-	m.UpdatePosition(model.PositionData{ID: "SOLUSDT-spot", Symbol: "SOLUSDT", Quantity: 11.77, CurrentPrice: 100, Exchange: "paper"})
-	m.UpdatePosition(model.PositionData{ID: "LEGACYUSDT-spot", Symbol: "LEGACYUSDT", Quantity: 1, CurrentPrice: 0})
+	// 真实持仓合计 $67.73（实盘成交镜像），浮盈合计 +7.30。
+	m.UpdatePosition(model.PositionData{ID: "BTCUSDT-BUY", Symbol: "BTCUSDT", Quantity: 0.0005, CurrentPrice: 100000, Exchange: "binance", UnrealizedPnL: 10.5})
+	m.UpdatePosition(model.PositionData{ID: "ETHUSDT-BUY", Symbol: "ETHUSDT", Quantity: 0.005, CurrentPrice: 3546, Exchange: "binance", UnrealizedPnL: -3.2})
+	// paper 持仓合计 $1177（含未打标的历史持仓：空 Exchange），浮盈合计 +15.00。
+	m.UpdatePosition(model.PositionData{ID: "SOLUSDT-spot", Symbol: "SOLUSDT", Quantity: 11.77, CurrentPrice: 100, Exchange: "paper", UnrealizedPnL: 20.0})
+	m.UpdatePosition(model.PositionData{ID: "LEGACYUSDT-spot", Symbol: "LEGACYUSDT", Quantity: 1, CurrentPrice: 0, UnrealizedPnL: -5.0})
 }
 
 func TestNetExposureAgainstMixedLedgerLiveOnly(t *testing.T) {
@@ -54,6 +54,15 @@ func TestPaperExposureAndCountSplit(t *testing.T) {
 	}
 	if got := len(m.GetPositions()); got != 4 {
 		t.Fatalf("GetPositions（展示口径）= %d, want 4（不过滤）", got)
+	}
+	if got := len(m.GetLivePositions()); got != 2 {
+		t.Fatalf("GetLivePositions = %d, want 2（仅真实持仓）", got)
+	}
+	if got := m.TotalPnL(); math.Abs(got-7.3) > 0.001 {
+		t.Fatalf("TotalPnL（真实口径）= %.2f, want 7.30（paper 浮盈不得混入）", got)
+	}
+	if got := m.PaperPnL(); math.Abs(got-15.0) > 0.001 {
+		t.Fatalf("PaperPnL = %.2f, want 15.00（仅 paper 持仓浮盈）", got)
 	}
 	if got := m.PaperNetExposureAgainst(0); got != 0 {
 		t.Fatalf("零权益保护 = %v, want 0", got)

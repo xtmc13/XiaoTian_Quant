@@ -34,8 +34,8 @@ XiaoTianQuant is an AI-powered quantitative trading platform with an event-drive
 │              ┌───────────────┼───────────────┐                   │
 │              │               │               │                   │
 │         ┌────▼────┐   ┌─────▼──────┐   ┌────▼─────┐             │
-│         │  SQLite  │   │ Rust matching│  │   Redis   │            │
-│         │  (WAL)   │   │ (via CGo)    │  │  (cache)  │            │
+│         │PostgreSQL│   │ Rust matching│  │   Redis   │            │
+│         │  (PG)    │   │  (gRPC)      │  │  (cache)  │            │
 │         └─────────┘   └───────────────┘  └───────────┘            │
 └──────────────────────────────┼───────────────────────────────────┘
                                │
@@ -71,7 +71,7 @@ Each `internal/` package is a bounded context:
 
 | Package | Responsibility |
 |---------|---------------|
-| `adapter/` | Exchange API abstraction, Rust CGo matcher, and explicit Go development fallback |
+| `adapter/` | Exchange API abstraction, Rust gRPC matcher client, and explicit pure-Go development fallback |
 | `ai/` | Multi-model AI strategy generation and voting |
 | `arbitrage/` | Cross-exchange arbitrage detection and execution |
 | `backtest/` | Event-driven backtesting engine |
@@ -102,15 +102,30 @@ Each `internal/` package is a bounded context:
 | `watchdog/` | Health checks and system monitoring |
 | `ws/` | WebSocket hub for real-time broadcasting |
 
-### 3. Matching Engine (Rust via CGo)
+### 3. Matching Engine (standalone Rust gRPC service)
 
-Docker, the default native build, and release builds enable the Rust `cdylib` through Go CGo (`-tags xtengine`). It provides price-time priority order-book matching for limit/market orders and partial fills. Go retains the OMS, account and balance ledger, risk controls, persistence, and exchange adapters; the Go implementation in `gateway/internal/adapter/matching.go` is a development/test fallback.
+The matching core ships as a standalone `matching-server` process (tonic/prost,
+`matching.v1.MatchingEngine`). The Go gateway reaches it over gRPC via
+`MATCHING_ENDPOINT`; the remote client lives in
+`gateway/internal/adapter/remote_engine.go`. It provides price-time priority
+order-book matching for limit/market orders and partial fills. Go retains the
+OMS, account and balance ledger, risk controls, persistence, and exchange
+adapters. When `MATCHING_ENDPOINT` is unset or the remote service is
+unreachable, the gateway falls back to the built-in pure-Go engine
+(`gateway/internal/adapter/matching.go`).
+
+The matcher is stateless: it does not persist the order book. The OMS
+(`xt_orders`) is the sole order-state authority. On gateway restart the OMS
+restores active paper orders into memory, and the matching service rebuilds
+the resting limit book from them (`MatchingService.RestoreActiveOrders`);
+partially-filled orders are re-added for their remaining quantity, with the
+pre-crash filled base tracked so later fills write back cumulatively. Live
+exchange orders are not rebuilt locally and are left to reconciliation.
 
 - **OrderBook**: BTreeMap for price-level sorting, HashMap for O(1) ID lookup
 - **Matching**: Price-time priority, limit and market orders
-- **FFI**: C ABI exports for Go CGo integration; Go passes available balance limits and consumes cumulative fill updates
-- **Build**: `build.sh`, Docker, CI, and release workflows select the Rust path; `BUILD_RUST=0` is an explicit development fallback
-- **Platform targets**: Linux amd64/arm64, macOS amd64/arm64, and Windows amd64 are configured in CI/release workflows; the matrix still needs successful hosted-runner validation
+- **Transport**: gRPC with a server-streaming `SubscribeFillEvents`; Go passes available balance limits and consumes cumulative fill updates
+- **Build**: gateway image is a pure-Go static binary (`CGO_ENABLED=0`); the Rust service is built separately from `engine/` and packaged in its own image (`engine/Dockerfile`)
 - **Known gap**: the order book is process-local and active orders are not restored after restart
 
 ### 4. Data Layer
@@ -147,7 +162,7 @@ Clock → Strategy.OnTick/OnBar → Signal emitted
   ├─> Contract hooks (v1.2: CustomStakeAmount / ConfirmTradeEntry / ConfirmTradeExit)
   ├─> Risk check
   ├─> Order placement
-  ├─> Local/paper matching (Rust via CGo; Go fallback for development)
+  ├─> Local/paper matching (standalone Rust gRPC matcher; pure-Go in-process fallback)
   └─> Fill notification → Portfolio update
 ```
 
@@ -188,14 +203,14 @@ User request → BacktestRunner
 ### Development (Docker Compose)
 
 ```
-gateway:8080  ← sandbox:9000  ← ml_server:8001  ← ccxt_bridge:8002  ← redis:6379
+web (Vite) → gateway:8080 → matching:50051 (Rust gRPC) → postgres:5432 / redis:6379
 ```
 
 ### Production
 
 ```
-[Internet] → Nginx (SSL termination) → Gateway (Go) → [SQLite + Redis]
-                                         ↘ Pure-Go matching engine (in-process)
+[Internet] → Nginx (SSL termination) → Gateway (Go) → [PostgreSQL + Redis]
+                                         ↘ matching-server (Rust gRPC; pure-Go in-process fallback)
                                          ↘ Python Sandbox (ML)
 ```
 
@@ -204,7 +219,7 @@ gateway:8080  ← sandbox:9000  ← ml_server:8001  ← ccxt_bridge:8002  ← re
 | Layer | Technology | Purpose |
 |-------|-----------|---------|
 | Frontend | React 19, TypeScript 5.7, Vite 6, TailwindCSS | User interface |
-| Backend | Go 1.26, Gin, SQLite, Redis | Core business logic |
-| Engine | Go matching currently; Rust 2021 is the target matcher, not yet in production | Order matching |
+| Backend | Go 1.26, Gin, PostgreSQL, Redis | Core business logic |
+| Engine | Rust `matching-server` (tonic/gRPC) standalone matcher; pure-Go in-process fallback | Order matching |
 | ML | Python 3.12, LightGBM, XGBoost, Ray RLlib | Machine learning |
 | Infra | Docker, Nginx, GitHub Actions | Deployment & CI/CD |

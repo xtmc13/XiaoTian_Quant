@@ -7,7 +7,7 @@ cls
 echo.
 echo  ╔══════════════════════════════════════════════════════════╗
 echo  ║     XiaoTianQuant 多系统 Docker 一键安装器                  ║
-echo  ║     自动构建 + 启动所有服务（Gateway/ML/Redis）            ║
+echo  ║     自动构建 + 启动所有服务（Gateway/Matching/Redis）      ║
 echo  ╚══════════════════════════════════════════════════════════╝
 echo.
 
@@ -88,8 +88,8 @@ echo  ║  访问地址: http://localhost:8080                         ║
 echo  ║  登录账号: admin / admin123                                ║
 echo  ║                                                           ║
 echo  ║  服务组成:                                                ║
-echo  ║    • Gateway    :8080  (Go 网关 + 前端)                   ║
-echo  ║    • ML Server  :8001  (Python 模型服务)                  ║
+echo  ║    • Gateway    :8080  (Go 网关)                          ║
+echo  ║    • Matching   :50051 (Rust 撮合 gRPC)                  ║
 echo  ║    • Sandbox    :9000  (Python 沙箱)                     ║
 echo  ║    • CCXT Bridge:8002  (交易所桥接)                      ║
 echo  ║    • Redis      :6379  (缓存/队列)                       ║

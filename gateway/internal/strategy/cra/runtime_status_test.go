@@ -115,3 +115,48 @@ func TestRuntimeStatusPendingCloseKind(t *testing.T) {
 		t.Fatal("在途平仓终态清除后 pending_close_kind 必须消失")
 	}
 }
+
+// 在仓时长锚点：position_open_time 只在真实成交在仓时透出（首笔成交时刻，
+// 毫秒），空仓与「信号已发未成交」窗口一律无键——前端显示「—」，不编时长。
+func TestRuntimeStatusPositionOpenTime(t *testing.T) {
+	s := NewCRAContractStrategy("test_cra_open_time", "BTCUSDT")
+	if err := s.Start(map[string]any{
+		"symbol": "BTCUSDT", "first_order_amount": 100, "order_count": 5,
+		"tp_mode": "static", "take_profit_ratio": 0.013,
+		"market_type": "swap", "leverage": 10,
+	}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	// 空仓：无键。
+	if _, ok := s.RuntimeStatus()["position_open_time"]; ok {
+		t.Fatal("空仓时不得透出 position_open_time")
+	}
+
+	// 信号已发但未成交（TotalQty=0）：仍按空仓口径，无键。
+	s.state.EnterPosition(50000, SideLong)
+	if _, ok := s.RuntimeStatus()["position_open_time"]; ok {
+		t.Fatal("首单未成交时不得透出 position_open_time")
+	}
+
+	// 首笔成交：透出毫秒时刻。
+	s.state.RecordFill(50000, 0.2, SideBuy)
+	s.state.PositionCount = 1
+	first, ok := s.RuntimeStatus()["position_open_time"].(int64)
+	if !ok || first <= 0 {
+		t.Fatalf("position_open_time = %v, want > 0", s.RuntimeStatus()["position_open_time"])
+	}
+
+	// 补仓成交不覆盖锚点。
+	s.state.RecordFill(48000, 0.4, SideBuy)
+	s.state.PositionCount = 2
+	if again, _ := s.RuntimeStatus()["position_open_time"].(int64); again != first {
+		t.Fatalf("补仓后 position_open_time = %d, want %d（首笔成交锚点）", again, first)
+	}
+
+	// 平仓回到空仓：锚点清零，键消失。
+	s.state.ResetForNextLoop()
+	if _, ok := s.RuntimeStatus()["position_open_time"]; ok {
+		t.Fatal("平仓后 position_open_time 必须消失")
+	}
+}
