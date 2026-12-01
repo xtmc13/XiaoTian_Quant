@@ -480,6 +480,7 @@ func registerStrategyRoutes(api *gin.RouterGroup) {
 	private.GET("/strategies/configs/:id/runtime", handler.GetStrategyRuntime)
 	private.POST("/strategies/configs", handler.CreateStrategyConfig)
 	private.PUT("/strategies/configs/:id", handler.UpdateStrategyConfig)
+	private.POST("/contract/order-test", handler.ContractOrderTest)
 	private.DELETE("/strategies/configs/:id", handler.DeleteStrategyConfig)
 	private.POST("/strategies/configs/batch-start", handler.BatchStartConfigs)
 	private.POST("/strategies/configs/batch-stop", handler.BatchStopConfigs)
