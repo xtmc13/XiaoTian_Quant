@@ -1195,5 +1195,6 @@ func registerResearchRoutes(api *gin.RouterGroup) {
 	{
 		rg.GET("/semi-divergence", handler.SemiDivergenceScan)
 		rg.GET("/edge-radar", handler.EdgeRadar)
+		rg.GET("/liquidation", handler.LiquidationTape)
 	}
 }

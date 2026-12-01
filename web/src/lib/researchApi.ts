@@ -112,3 +112,51 @@ export interface EdgeRadarResponse {
 export const edgeRadarApi = {
   get: (params: { symbols?: string } = {}) => api.get<EdgeRadarResponse>('/research/edge-radar', { params }),
 }
+
+// ── 清算瀑布实时强平流 ──
+
+export interface LiqBucket {
+  minute: number
+  buy: number
+  sell: number
+  buy_n: number
+  sell_n: number
+}
+
+export interface LiqSymbol {
+  symbol: string
+  one_min: number
+  five_min: number
+  hour: number
+  baseline: number
+  ratio: number
+  state: 'normal' | 'elevated' | 'cascade'
+  dominant: 'buy' | 'sell'
+  buy_share: number
+  buckets: LiqBucket[]
+  events_24h: number
+}
+
+export interface LiqSource {
+  name: string
+  connected: boolean
+  msgs: number
+  events: number
+  last_msg: number
+  err?: string
+}
+
+export interface LiqSnapshot {
+  enabled: boolean
+  connected: boolean
+  last_msg: number
+  events: number
+  items: LiqSymbol[]
+  sources?: LiqSource[]
+  updated_at: number
+  message?: string
+}
+
+export const liquidationApi = {
+  get: (params: { symbols?: string } = {}) => api.get<LiqSnapshot>('/research/liquidation', { params }),
+}

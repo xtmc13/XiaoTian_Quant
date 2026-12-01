@@ -4,7 +4,7 @@ import { SectionCard } from '@/components/ui/SectionCard'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Skeleton } from '@/components/ui/Skeleton'
-import { edgeRadarApi, type EdgeItem, type EdgeMarket } from '@/lib/researchApi'
+import { edgeRadarApi, liquidationApi, type EdgeItem, type EdgeMarket, type LiqSymbol } from '@/lib/researchApi'
 import { cn } from '@/lib/utils'
 import { Radar, RefreshCw, ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react'
 
@@ -150,6 +150,106 @@ function EdgeCard({ e, rank }: { e: EdgeItem; rank: number }) {
   )
 }
 
+function usd(n: number): string {
+  if (!n) return '0'
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`
+  return n.toFixed(0)
+}
+
+const LIQ_STATE: Record<string, { text: string; variant: 'success' | 'warning' | 'error' | 'neutral' }> = {
+  normal: { text: '常态', variant: 'neutral' },
+  elevated: { text: '放量', variant: 'warning' },
+  cascade: { text: '瀑布', variant: 'error' },
+}
+
+function LiqRow({ item }: { item: LiqSymbol }) {
+  const meta = LIQ_STATE[item.state] ?? LIQ_STATE.normal
+  const buckets = item.buckets.slice(-30)
+  const max = Math.max(...buckets.map((b) => b.buy + b.sell), 1)
+  return (
+    <div className="rounded-lg border border-[#1c1c1c] bg-[#0d0d0d] p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold">{item.symbol.replace('USDT', '')}</span>
+          <Badge variant={meta.variant}>{meta.text}</Badge>
+        </div>
+        <span className="font-mono text-xs text-[#999]">×{item.ratio.toFixed(1)} 基准</span>
+      </div>
+      <div className="mb-2 grid grid-cols-3 gap-1 text-[11px]">
+        <div>
+          <div className="text-[#666]">5m 强平</div>
+          <div className="font-mono text-foreground">{usd(item.five_min)}</div>
+        </div>
+        <div>
+          <div className="text-[#666]">60m</div>
+          <div className="font-mono text-foreground">{usd(item.hour)}</div>
+        </div>
+        <div>
+          <div className="text-[#666]">主导方向</div>
+          <div className={cn('font-mono', item.dominant === 'buy' ? 'text-[#52c41a]' : 'text-[#f5222d]')}>
+            {item.dominant === 'buy' ? '空头被平' : '多头被平'}
+          </div>
+        </div>
+      </div>
+      <div className="flex h-10 items-end gap-[2px]">
+        {buckets.map((b, i) => {
+          const total = b.buy + b.sell
+          return (
+            <div
+              key={i}
+              className="flex-1 rounded-t-[1px] bg-[#faad14]/60"
+              style={{ height: `${Math.max(2, (total / max) * 100)}%` }}
+              title={`${new Date(b.minute * 1000).toLocaleTimeString('zh-CN')} · 买平 ${usd(b.buy)} / 卖平 ${usd(b.sell)}`}
+            />
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function LiqPanel() {
+  const { data, isLoading } = useQuery({
+    queryKey: ['liq-tape'],
+    queryFn: () => liquidationApi.get(),
+    refetchInterval: 30000,
+    staleTime: 15000,
+  })
+  if (isLoading) return <Skeleton className="h-40 w-full" />
+  if (!data?.enabled) {
+    return <p className="text-xs text-[#888]">{data?.message ?? '强平采集器未启动'}</p>
+  }
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#777]">
+        <Badge variant={data.connected ? 'success' : 'warning'} dot>
+          {data.connected ? '强平流已连接' : '重连中'}
+        </Badge>
+        {(data.sources ?? []).map((src) => (
+          <span key={src.name} className="font-mono">
+            {src.name} {src.connected ? '连' : '断'} · 帧{src.msgs} · 命中{src.events}
+          </span>
+        ))}
+        <span>累计 {data.events.toLocaleString()} 笔</span>
+      </div>
+      <p className="text-[10px] leading-relaxed text-[#555]">
+        本机到币安 fstream 的 WS 握手成功但零数据帧（区域限制，aggTrade/markPrice 同样为空），
+        所以实际由 OKX 永续强平流供数；币安源保留，网络放开即自动生效。
+      </p>
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+        {data.items.map((it) => (
+          <LiqRow key={it.symbol} item={it} />
+        ))}
+      </div>
+      <p className="text-[11px] leading-relaxed text-[#666]">
+        数据自部署起逐笔累计（币安已下线可回溯的强平历史接口）。倍数 ≥ 5 记「瀑布」，
+        2~5 记「放量」；方向为 5m 内主导的强平侧，空头被平 → 反向做多候选。
+      </p>
+    </div>
+  )
+}
+
 export function EdgeRadarPage() {
   const { data, isLoading, isFetching, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['edge-radar'],
@@ -210,6 +310,10 @@ export function EdgeRadarPage() {
             : edges.map((e, i) => <EdgeCard key={e.key} e={e} rank={i + 1} />)}
         </div>
         {data?.note && <p className="mt-3 text-[11px] text-[#666]">{data.note}</p>}
+      </SectionCard>
+
+      <SectionCard title="清算瀑布 · 实时强平流">
+        <LiqPanel />
       </SectionCard>
 
       <SectionCard title="给你的结论">

@@ -31,6 +31,7 @@ import (
 	"github.com/xiaotian-quant/gateway/internal/dca"
 	"github.com/xiaotian-quant/gateway/internal/grid"
 	"github.com/xiaotian-quant/gateway/internal/handler"
+	"github.com/xiaotian-quant/gateway/internal/liquidation"
 	"github.com/xiaotian-quant/gateway/internal/lmartin"
 	"github.com/xiaotian-quant/gateway/internal/market"
 	"github.com/xiaotian-quant/gateway/internal/marketplace"
@@ -96,6 +97,8 @@ func main() {
 		ai.ApplyConfig(aiCfg)
 	}
 	store.LoadStrategyConfigs()
+	// 清算瀑布：订阅币安全市场强平流，分钟级聚合落 PG（LIQ_TAPE_ENABLED=false 可关）。
+	liquidation.Start(nil)
 	// 逐笔出场裁决外置（EXIT_ENGINE_ENABLED=true 时交给 Rust ExitEngine）。
 	initExitEngine()
 	// 组合策略配置持久化（0056）：启动时从库重建内存 registry，
