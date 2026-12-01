@@ -58,6 +58,10 @@ type CRAParams struct {
 	// 趋势向上时突破前 N 根最高价才进，镜像做空。回测 SOLUSDT 15m 1000 根，
 	// N=3 胜率 55.6%/2h 均值 +0.247%，N=1 胜率 56.5%/+0.145%，均优于收盘金叉 50%/+0.115%。
 	OpenBreakoutLookback int `json:"open_breakout_lookback"`
+	// OpenTrendGateMode 是趋势闸门的强度（2026-12-01）：strict=EMA 快慢线排列 +
+	// 收盘站边（默认，最稳但最慢）；dif_slope=只看 DIF 斜率转向（提前量，不等
+	// EMA 排列翻转，12:45 那根死叉即可放行做空）。两者都由引擎同一处闸门生效。
+	OpenTrendGateMode string `json:"open_trend_gate_mode"`
 	OpenCounterEmaEnabled bool   `json:"open_counter_ema_enabled"`
 	OpenCounterEmaPeriod  string `json:"open_counter_ema_period"`
 	OpenTrendEmaEnabled   bool   `json:"open_trend_ema_enabled"`
@@ -236,6 +240,12 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 	p.OpenCounterEmaPeriod = strVal(raw, "open_counter_ema_period", "close")
 	p.OpenTrendEmaEnabled = boolVal(raw, "open_trend_ema_enabled", false)
 	p.OpenTrendEmaPeriod = strVal(raw, "open_trend_ema_period", "close")
+	p.OpenTrendGateMode = strings.ToLower(strings.TrimSpace(strVal(raw, "open_trend_gate_mode", "strict")))
+	switch p.OpenTrendGateMode {
+	case "dif_slope":
+	default:
+		p.OpenTrendGateMode = "strict"
+	}
 	p.OpenBollingerEnabled = boolVal(raw, "open_bollinger_enabled", false)
 	p.OpenBollingerPeriod = strVal(raw, "open_bollinger_period", "close")
 
@@ -290,6 +300,13 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 	// MACD 12/26/9、EMA 5/15；存在且为正数（posInt 兜底）才覆盖。
 	p.MacdFast, p.MacdSlow, p.MacdSignal = 12, 26, 9
 	p.EmaFast, p.EmaSlow = 5, 15
+	// 顶层 ema_fast/ema_slow（前端"趋势EMA"卡片直写）优先于 indicator_params。
+	if v := numInt(raw, "ema_fast", 0); v > 0 {
+		p.EmaFast = v
+	}
+	if v := numInt(raw, "ema_slow", 0); v > 0 {
+		p.EmaSlow = v
+	}
 	p.BollingerPeriod, p.BollingerStd = 20, 2
 	if p.IndicatorParams != nil {
 		if sub, _ := p.IndicatorParams["macd"].(map[string]any); sub != nil {
@@ -302,7 +319,7 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 			p.BollingerStd = posFloat(sub, "std", p.BollingerStd)
 		}
 		// EMA 双均线：ema_cross 优先，存量 trend_long/trend_short 记录回退。
-		for _, ik := range []string{"ema_cross", "trend_long", "trend_short"} {
+		for _, ik := range []string{"ema_cross", "trend_ema", "trend_long", "trend_short"} {
 			sub, _ := p.IndicatorParams[ik].(map[string]any)
 			if sub == nil {
 				continue

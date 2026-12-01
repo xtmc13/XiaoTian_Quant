@@ -263,6 +263,7 @@ func (s *BaseCRAStrategy) RuntimeStatus() map[string]any {
 	// 面板直接显示，避免"为什么没开仓"只能翻日志。
 	m["last_gate_block"] = s.lastGateBlock
 	m["open_macd_trigger"] = s.params.OpenMacdTrigger
+	m["open_trend_gate_mode"] = s.params.OpenTrendGateMode
 	return m
 }
 
@@ -930,6 +931,19 @@ func (s *BaseCRAStrategy) isLongPreferred() bool {
 		// 用它（默认 12/26，多周期可配）判多空；未启用才退回历史硬编码 EMA20。
 		// 修前两套口径并存——方向用 EMA20、闸门用 ema_fast/slow，互相打架。
 		closes := BarsToCloses(s.bars)
+		if s.params.OpenTrendEmaEnabled && s.params.OpenTrendGateMode == "dif_slope" {
+			// 方向偏好必须与闸门同源：闸门用 DIF 斜率，方向也用它，
+			// 否则会出现"闸门放行做空、方向却仍锁多"的自相矛盾。
+			mt := MACDTunables{Fast: s.params.MacdFast, Slow: s.params.MacdSlow, Signal: s.params.MacdSignal}
+			if len(closes) < mt.Slow+mt.Signal+2 {
+				return true
+			}
+			dif, _, _ := MACD(closes, mt.Fast, mt.Slow, mt.Signal)
+			n := len(dif)
+			if n >= 2 {
+				return dif[n-1] >= dif[n-2]
+			}
+		}
 		if s.params.OpenTrendEmaEnabled {
 			t := EMATunables{Fast: s.params.EmaFast, Slow: s.params.EmaSlow}.withDefaults()
 			if len(closes) < t.Slow+1 {
@@ -1192,9 +1206,18 @@ func (s *BaseCRAStrategy) openIndicatorsConfirmed(side PositionSide) bool {
 	emaMin := p.EmaSlow + 2
 	// 趋势判定前置（2026-12-01）：EMA 趋势既定方向又是第一道闸门，先于任何
 	// 进场触发评估。此前它排在 MACD 之后，等于"先问能不能进、再问方向对不对"。
-	if p.OpenTrendEmaEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenTrendEmaPeriod, emaMin), true, p.OpenTrendEmaPeriod, "ema_trend", side, macd, ema) {
-		s.setGateBlock("trend_ema")
-		return false
+	if p.OpenTrendEmaEnabled {
+		var trendOK bool
+		if p.OpenTrendGateMode == "dif_slope" {
+			// 提前量档：只看 DIF 斜率，不再等 EMA 排列翻转。
+			trendOK = DIFSlopeAllows(s.indicatorBars(p.OpenTrendEmaPeriod, macdMin), macd, side)
+		} else {
+			trendOK = IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenTrendEmaPeriod, emaMin), true, p.OpenTrendEmaPeriod, "ema_trend", side, macd, ema)
+		}
+		if !trendOK {
+			s.setGateBlock("trend_ema")
+			return false
+		}
 	}
 	// 趋势跟随触发（trend_breakout）：趋势闸门已在前，这里只判突破，
 	// 不再要求 MACD 金叉——两者互斥，选 trend_breakout 时 MACD 只当参考不设闸。

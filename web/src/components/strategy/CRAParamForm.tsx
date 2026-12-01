@@ -63,6 +63,8 @@ export interface CRAParams {
   openMacdTrigger: 'cross_close' | 'dif_turn' | 'trend_breakout'
   /** trend_breakout 的回看根数（1~20） */
   openBreakoutLookback: number
+  /** 趋势闸门强度：strict=EMA 排列+收盘站边（默认）；dif_slope=只看 DIF 斜率（提前量） */
+  openTrendGateMode: 'strict' | 'dif_slope' 
   // 布林带开仓门槛（引擎 2026-10-09 新增；默认关闭零行为变化）
   openBollingerEnabled: boolean
   openBollingerPeriod: CRAIndicatorPeriod
@@ -140,6 +142,7 @@ export const DEFAULT_CRA_PARAMS: CRAParams = {
   trendEmaSlow: 26,
   openMacdTrigger: 'cross_close',
   openBreakoutLookback: 3,
+  openTrendGateMode: 'strict',
   openBollingerEnabled: false,
   openBollingerPeriod: 'close',
   openIndicator: 'none',
@@ -511,6 +514,36 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
               {value.openTrendEmaEnabled ? '已启用' : '未启用'}
             </button>
           </div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { key: 'strict', label: '严格', desc: 'EMA 排列 + 收盘站边' },
+                { key: 'dif_slope', label: 'DIF 斜率（提前）', desc: 'DIF 转向即放行' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                disabled={!value.openTrendEmaEnabled}
+                onClick={() => update('openTrendGateMode', m.key)}
+                className={cn(
+                  'flex flex-col gap-1 rounded-lg border px-2 py-2 text-left transition-colors',
+                  value.openTrendGateMode === m.key
+                    ? 'border-quant-gold/30 bg-quant-gold/10 text-quant-gold'
+                    : 'border-quant-border text-muted-foreground hover:text-foreground',
+                  !value.openTrendEmaEnabled && 'opacity-40'
+                )}
+              >
+                <span className="text-xs">{m.label}</span>
+                <span className="text-[10px] leading-tight opacity-70">{m.desc}</span>
+              </button>
+            ))}
+          </div>
+          {value.openTrendGateMode === 'dif_slope' && (
+            <p className="text-[10px] leading-relaxed text-quant-gold/80">
+              提前档：不等 EMA12/26 排列翻转，DIF 由升转降即可放行做空（反之做多）。入场更早，假信号更多。
+            </p>
+          )}
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="text-[11px] text-muted-foreground mb-1.5 block">快线周期</label>
@@ -1107,6 +1140,7 @@ interface ApiPayload {
   open_trend_ema_period: CRAIndicatorPeriod
   open_macd_trigger?: 'cross_close' | 'dif_turn' | 'trend_breakout'
   open_breakout_lookback?: number
+  open_trend_gate_mode?: 'strict' | 'dif_slope' 
   open_bollinger_enabled: boolean
   open_bollinger_period: CRAIndicatorPeriod
   add_macd_enabled: boolean
@@ -1174,6 +1208,7 @@ export function craParamsToApiPayload(p: CRAParams): ApiPayload {
           open_indicator: cfg.open_indicator,
           open_macd_trigger: p.openMacdTrigger,
           open_breakout_lookback: p.openBreakoutLookback,
+          open_trend_gate_mode: p.openTrendGateMode,
           indicator_params: p.openTrendEmaEnabled
             ? {
                 ...(cfg.indicator_params ?? {}),
@@ -1186,6 +1221,7 @@ export function craParamsToApiPayload(p: CRAParams): ApiPayload {
         open_macd_enabled: p.openMacdEnabled,
         open_macd_trigger: p.openMacdTrigger,
         open_breakout_lookback: p.openBreakoutLookback,
+        open_trend_gate_mode: p.openTrendGateMode,
         open_macd_period: p.openMacdPeriod,
         open_counter_ema_enabled: p.openCounterEmaEnabled,
         open_counter_ema_period: p.openCounterEmaPeriod,
@@ -1281,6 +1317,10 @@ export function apiPayloadToCraParams(payload: Partial<ApiPayload>): CRAParams {
     openCounterEmaPeriod: payload.open_counter_ema_period ?? base.openCounterEmaPeriod,
     openTrendEmaEnabled: payload.open_trend_ema_enabled ?? base.openTrendEmaEnabled,
     openTrendEmaPeriod: payload.open_trend_ema_period ?? base.openTrendEmaPeriod,
+    openTrendGateMode:
+      (payload.open_trend_gate_mode as CRAParams['openTrendGateMode'] | undefined) ??
+      (payload as any).open_trend_gate_mode ??
+      base.openTrendGateMode,
     openMacdTrigger:
       (payload.open_macd_trigger as CRAParams['openMacdTrigger'] | undefined) ??
       (payload as any).open_macd_trigger ??

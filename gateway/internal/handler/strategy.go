@@ -662,6 +662,7 @@ var preservedConfigKeys = []string{
 	"open_breakout_lookback",
 	"open_trend_ema_enabled",
 	"open_trend_ema_period",
+	"open_trend_gate_mode",
 	"reverse_tp_min_profit",
 }
 
