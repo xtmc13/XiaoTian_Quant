@@ -353,10 +353,10 @@ func FilledOrdersByStrategy(strategyID, symbol string) ([]OrderFill, error) {
 		 AND status='FILLED' AND filled>0 AND avg_fill_price>0`
 	args := []any{prefix, symbol}
 	if since := PaperResetAtMs(); since > 0 {
-		q += fmt.Sprintf(` AND (COALESCE(exchange,'') <> 'paper' OR COALESCE(updated_at,0) >= $%d)`, len(args)+1)
+		q += fmt.Sprintf(` AND (COALESCE(o.exchange,'') <> 'paper' OR COALESCE(o.updated_at,0) >= $%d)`, len(args)+1)
 		args = append(args, float64(since))
 	}
-	q += ` ORDER BY updated_at ASC, created_at ASC, id ASC`
+	q += ` ORDER BY o.updated_at ASC, o.created_at ASC, o.id ASC`
 	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -421,8 +421,14 @@ func strategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 	prefix := "sig:" + strategyID + ":%"
 	// 绩效口径同样受模拟盘重置基线约束：重置前的 paper 成交已不在账户里，
 	// 其净持仓/已实现/手续费都不能再进 KPI（2026-11-28「幽灵仓位」实证）。
-	q := `SELECT side, filled, avg_fill_price FROM xt_orders
-		WHERE client_oid LIKE $1 AND UPPER(symbol)=UPPER($2) AND status='FILLED' AND filled>0 AND avg_fill_price>0`
+	// 手续费来源（2026-12-01 口径修正）：优先用交易所回填的真实佣金
+	// （reconcile 把 userTrades.commission 写进 trades.fee，按 order_id 关联回来），
+	// 只有查不到真实佣金（模拟盘 / 回填前）才按费率计提。此前一律用 0.1% 计提，
+	// 实盘 taker 0.05% 被放大一倍，面板费用与交易所账单对不上。
+	q := `SELECT o.side, o.filled, o.avg_fill_price, COALESCE(tf.fee, 0)
+		FROM xt_orders o
+		LEFT JOIN (SELECT order_id, SUM(fee) AS fee FROM trades GROUP BY order_id) tf ON tf.order_id = o.id
+		WHERE o.client_oid LIKE $1 AND UPPER(o.symbol)=UPPER($2) AND o.status='FILLED' AND o.filled>0 AND o.avg_fill_price>0`
 	args := []any{prefix, symbol}
 	if since := PaperResetAtMs(); since > 0 {
 		q += fmt.Sprintf(` AND (COALESCE(exchange,'') <> 'paper' OR COALESCE(updated_at,0) >= $%d)`, len(args)+1)
@@ -439,9 +445,15 @@ func strategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 	// openFee / closeFee 为命名返回值（零值即 0），此处不重复声明。
 	for rows.Next() {
 		var side string
-		var qty, price float64
-		if rows.Scan(&side, &qty, &price) != nil {
+		var qty, price, orderFee float64
+		if rows.Scan(&side, &qty, &price, &orderFee) != nil {
 			return 0, 0, 0, 0, 0, 0, 0, false
+		}
+		// unitFee = 该笔成交的每单位手续费：有交易所实收佣金就用真实值，
+		// 否则按 feeRate 计提（price × feeRate）。
+		unitFee := price * feeRate
+		if orderFee > 0 && qty > 0 {
+			unitFee = orderFee / qty
 		}
 		ok = true
 		switch strings.ToUpper(side) {
@@ -452,18 +464,18 @@ func strategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 				if closeQty > -netQty {
 					closeQty = -netQty
 				}
-				closeFee += price * closeQty * feeRate // 平仓费归已实现
+				closeFee += unitFee * closeQty // 平仓费归已实现（真实佣金）
 				realized += (avgCost - price) * closeQty
 				netQty += closeQty
 				if rest := qty - closeQty; rest > 0 {
 					// 超出部分转为开多。
-					openFee += price * rest * feeRate // 开仓费归浮动
+					openFee += unitFee * rest // 开仓费归浮动（真实佣金）
 					newQty := netQty + rest
 					avgCost = (avgCost*netQty + price*rest) / newQty
 					netQty = newQty
 				}
 			} else {
-				openFee += price * qty * feeRate // 开仓费归浮动
+				openFee += unitFee * qty // 开仓费归浮动（真实佣金）
 				newQty := netQty + qty
 				if newQty > 0 {
 					avgCost = (avgCost*netQty + price*qty) / newQty
@@ -477,14 +489,14 @@ func strategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 					sellQty = netQty // 平仓量截断到现有多仓（现货防卖穿；合约超出部分转开空）
 				}
 				if sellQty > 0 {
-					closeFee += price * sellQty * feeRate // 平仓费归已实现
+					closeFee += unitFee * sellQty // 平仓费归已实现（真实佣金）
 					realized += (price - avgCost) * sellQty
 					netQty -= sellQty
 				}
 				if allowShort {
 					if rest := qty - sellQty; rest > 0 {
 						// 多余部分开空。
-						openFee += price * rest * feeRate // 开仓费归浮动
+						openFee += unitFee * rest // 开仓费归浮动（真实佣金）
 						newShort := -netQty + rest
 						avgCost = (avgCost*(-netQty) + price*rest) / newShort
 						netQty = -newShort
@@ -492,7 +504,7 @@ func strategyPaperPnL(strategyID, symbol string, markPrice, feeRate float64, all
 				}
 			} else if allowShort {
 				// 开空/加空。
-				openFee += price * qty * feeRate // 开仓费归浮动
+				openFee += unitFee * qty // 开仓费归浮动（真实佣金）
 				newShort := -netQty + qty
 				avgCost = (avgCost*(-netQty) + price*qty) / newShort
 				netQty = -newShort

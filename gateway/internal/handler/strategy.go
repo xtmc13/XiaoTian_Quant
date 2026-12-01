@@ -2370,9 +2370,9 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 					}
 					result["maintenance_margin_rate"] = cm.MaintenanceMarginRate
 					result["liquidation_price"] = cm.CalculateLiquidationPriceWithFees(d.AvgCost, side, lev, feeRate)
-					src := "强平价/维持保证金率按 contract_defaults 配置 mmr + 成交账本均价与杠杆推算，非交易所账户实时值；费用为成交回填账本逐笔计提"
+					src := "强平价/维持保证金率按 contract_defaults 配置 mmr + 成交账本均价与杠杆推算，非交易所账户实时值；费用优先取交易所实收佣金（userTrades.commission），未回填时按费率计提"
 					if mode == "live" {
-						src = "实盘：保证金=名义/杠杆、盈亏与费用按交易所回填成交账本计算；强平价/维持保证金率为按配置 mmr 的推算值，非交易所 positionRisk 实时值"
+						src = "实盘：保证金=名义/杠杆，盈亏按成交账本计算；手续费取交易所实收佣金（userTrades.commission 逐笔回填，taker 0.05%），不再按 0.1% 计提；强平价/维持保证金率为按配置 mmr 的推算值，非交易所 positionRisk 实时值"
 					}
 					result["risk_data_source"] = src
 				} else {
