@@ -84,6 +84,7 @@ func setupRoutes(r *gin.Engine, cfg *serverConfig) *gin.Engine {
 		registerReconcileRoutes(api)
 		registerIndicatorAlertRoutes(api)
 		registerFactorResearchRoutes(api)
+		registerResearchRoutes(api)
 		registerPortfolioBacktestRoutes(api)
 		registerExchangeHealthRoutes(api)
 		registerAnalysisRoutes(api)
@@ -1184,5 +1185,14 @@ func metricsAccessGuard() gin.HandlerFunc {
 			}
 		}
 		c.Next()
+	}
+}
+
+// registerResearchRoutes 研究实验台（AuthRequired）：半神背离实时扫描 + 回测口径。
+func registerResearchRoutes(api *gin.RouterGroup) {
+	rg := api.Group("/research")
+	rg.Use(middleware.AuthRequired())
+	{
+		rg.GET("/semi-divergence", handler.SemiDivergenceScan)
 	}
 }

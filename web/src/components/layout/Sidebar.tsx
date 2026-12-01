@@ -62,6 +62,7 @@ const navItems: NavItem[] = [
       { path: '/strategy/editor', labelKey: 'nav.strategy-editor' },
       { path: '/backtest', labelKey: 'nav.backtest' },
       { path: '/backtest/portfolio', labelKey: 'nav.portfolio-backtest' },
+      { path: '/semi-divergence', labelKey: 'nav.semi-divergence' },
       { path: '/analysis', labelKey: 'nav.bias-analysis' },
       { path: '/smart-money', labelKey: 'nav.smart-money' },
       { path: '/factor-research', labelKey: 'nav.factor-research' },

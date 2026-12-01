@@ -40,6 +40,7 @@ export const pageLoaders: Record<string, () => Promise<unknown>> = {
   '/data': () => import('@/pages/DataManager'),
   '/logs': () => import('@/pages/Logs'),
   '/reconcile': () => import('@/pages/Reconcile'),
+  '/semi-divergence': () => import('@/pages/strategy/SemiDivergence'),
 }
 
 export function prefetchRoute(path: string) {
