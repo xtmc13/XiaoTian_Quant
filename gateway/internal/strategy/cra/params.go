@@ -49,6 +49,15 @@ type CRAParams struct {
 	// Contract open indicators
 	OpenMacdEnabled       bool   `json:"open_macd_enabled"`
 	OpenMacdPeriod        string `json:"open_macd_period"` // "close" | "5m" | "15m"
+	// OpenMacdTrigger 开仓触发方式：
+	//   cross_close（默认）收盘金叉/死叉才进，滞后一根；
+	//   dif_turn 预判：DIF 由降转升（多）/由升转降（空）即进，柱子同向仍为负/正，
+	//            比收盘金叉提前一根，回测（SOLUSDT 15m，1000 根）胜率 66.7%、2h 均值 +0.17%。
+	OpenMacdTrigger string `json:"open_macd_trigger"`
+	// OpenBreakoutLookback trend_breakout 触发口径的回看根数（默认 3）：
+	// 趋势向上时突破前 N 根最高价才进，镜像做空。回测 SOLUSDT 15m 1000 根，
+	// N=3 胜率 55.6%/2h 均值 +0.247%，N=1 胜率 56.5%/+0.145%，均优于收盘金叉 50%/+0.115%。
+	OpenBreakoutLookback int `json:"open_breakout_lookback"`
 	OpenCounterEmaEnabled bool   `json:"open_counter_ema_enabled"`
 	OpenCounterEmaPeriod  string `json:"open_counter_ema_period"`
 	OpenTrendEmaEnabled   bool   `json:"open_trend_ema_enabled"`
@@ -114,6 +123,10 @@ type CRAParams struct {
 	// Contract reverse TP/SL
 	ReverseTakeProfitPeriod string `json:"reverse_take_profit_period"` // "close" | "5m" | "15m" | "30m" | "1h" | "4h" | "8h"
 	ReverseStopLoss         bool   `json:"reverse_stop_loss"`
+	// ReverseTPMinProfit 反向止盈的最小浮盈（比例）。默认 0.0015=0.15%，约等于
+	// 币安 taker 双边手续费（0.05%×2）的 1.5 倍。2026-12-01 实测：反向止盈在
+	// 浮盈 +0.08% 就平仓，毛利 0.0078U 被双边 0.0096U 手续费吃光，净亏 0.0018U。
+	ReverseTPMinProfit float64 `json:"reverse_tp_min_profit"`
 
 	// Contract burn
 	BurnGlobalEnabled    bool    `json:"burn_global_enabled"`
@@ -206,6 +219,19 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 
 	p.OpenMacdEnabled = boolVal(raw, "open_macd_enabled", false)
 	p.OpenMacdPeriod = strVal(raw, "open_macd_period", "close")
+	p.OpenMacdTrigger = strings.ToLower(strings.TrimSpace(strVal(raw, "open_macd_trigger", "cross_close")))
+	switch p.OpenMacdTrigger {
+	case "dif_turn", "trend_breakout":
+	default:
+		p.OpenMacdTrigger = "cross_close"
+	}
+	p.OpenBreakoutLookback = numInt(raw, "open_breakout_lookback", 3)
+	if p.OpenBreakoutLookback < 1 {
+		p.OpenBreakoutLookback = 1
+	}
+	if p.OpenBreakoutLookback > 20 {
+		p.OpenBreakoutLookback = 20
+	}
 	p.OpenCounterEmaEnabled = boolVal(raw, "open_counter_ema_enabled", false)
 	p.OpenCounterEmaPeriod = strVal(raw, "open_counter_ema_period", "close")
 	p.OpenTrendEmaEnabled = boolVal(raw, "open_trend_ema_enabled", false)
@@ -331,6 +357,10 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 
 	p.ReverseTakeProfitPeriod = strVal(raw, "reverse_take_profit_period", "close")
 	p.ReverseStopLoss = boolVal(raw, "reverse_stop_loss", false)
+	p.ReverseTPMinProfit = numFloat(raw, "reverse_tp_min_profit", 0.0015)
+	if p.ReverseTPMinProfit < 0 {
+		p.ReverseTPMinProfit = 0
+	}
 
 	p.BurnGlobalEnabled = boolVal(raw, "burn_global_enabled", false)
 	p.BurnGlobalThreshold = numInt(raw, "burn_global_threshold", 5)

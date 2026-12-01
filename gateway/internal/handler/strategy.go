@@ -2259,7 +2259,11 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 	// 实盘保持 9-16 定的名义投入口径不动。
 	// 另透出 total_fees / funding_fee 与按配置 mmr 推算的强平价、维持保证金率，
 	// 并在 risk_data_source 写明来源；绝不把交易所账户级实时值编造成估算值。
-	if mode := strings.ToLower(getString(it, "execution_mode", getString(it, "mode", ""))); mode == "paper" {
+	// 实盘同样走账本口径（2026-12-01 修复）：成交由 reconcile 从交易所回填到
+	// trades 后，实盘策略的保证金/权益/已实现/费用与模拟盘同源可算；此前只有
+	// paper 分支装配，实盘面板因此全部显示「未上报」，并用 initial_capital
+	// 冒充保证金（0.1U 首单 × 100x 显示成 10U、占用率 100%）。
+	if mode := strings.ToLower(getString(it, "execution_mode", getString(it, "mode", ""))); mode == "paper" || mode == "live" {
 		if sym := getString(it, "symbol", ""); sym != "" {
 			mark := 0.0
 			if appCtx := app.Get(); appCtx != nil && appCtx.BinanceWS != nil {
@@ -2326,7 +2330,11 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 					}
 					result["maintenance_margin_rate"] = cm.MaintenanceMarginRate
 					result["liquidation_price"] = cm.CalculateLiquidationPriceWithFees(d.AvgCost, side, lev, feeRate)
-					result["risk_data_source"] = "强平价/维持保证金率按 contract_defaults 配置 mmr + 成交账本均价与杠杆推算，非交易所账户实时值；费用为账本逐笔计提；资金费 paper 未结算按 0"
+					src := "强平价/维持保证金率按 contract_defaults 配置 mmr + 成交账本均价与杠杆推算，非交易所账户实时值；费用为成交回填账本逐笔计提"
+					if mode == "live" {
+						src = "实盘：保证金=名义/杠杆、盈亏与费用按交易所回填成交账本计算；强平价/维持保证金率为按配置 mmr 的推算值，非交易所 positionRisk 实时值"
+					}
+					result["risk_data_source"] = src
 				} else {
 					result["risk_data_source"] = "费用为成交账本逐笔双边计提；资金费 paper 未结算按 0；现货或空仓策略无强平价"
 				}

@@ -32,6 +32,7 @@ type BaseCRAStrategy struct {
 	// 最近信号（RuntimeStatus 展示用）。
 	lastSignalTime      int64 // Unix 毫秒
 	lastSignalDirection string
+	lastGateBlock       string // 最近一次开仓被挡的闸门名（空=已放行）
 
 	// A2 多周期指标 bar 供给：引擎 Start 后经 SetBarProvider 注入
 	//（BarProvider/MarketData）；nil = 未接线，指标周期一律用工作周期 bar。
@@ -258,6 +259,10 @@ func (s *BaseCRAStrategy) RuntimeStatus() map[string]any {
 		m["last_signal_time"] = s.lastSignalTime
 		m["last_signal_direction"] = s.lastSignalDirection
 	}
+	// 开仓闸门诊断：空仓时哪个条件没满足（trend_ema / macd_cross / macd_dif_turn），
+	// 面板直接显示，避免"为什么没开仓"只能翻日志。
+	m["last_gate_block"] = s.lastGateBlock
+	m["open_macd_trigger"] = s.params.OpenMacdTrigger
 	return m
 }
 
@@ -921,8 +926,25 @@ func (s *BaseCRAStrategy) isLongPreferred() bool {
 	case "short":
 		return false
 	case "dual":
-		// For dual, choose based on short-term trend at loop start.
+		// dual 的方向来源与开仓趋势闸门同源（2026-12-01）：启用趋势 EMA 时
+		// 用它（默认 12/26，多周期可配）判多空；未启用才退回历史硬编码 EMA20。
+		// 修前两套口径并存——方向用 EMA20、闸门用 ema_fast/slow，互相打架。
 		closes := BarsToCloses(s.bars)
+		if s.params.OpenTrendEmaEnabled {
+			t := EMATunables{Fast: s.params.EmaFast, Slow: s.params.EmaSlow}.withDefaults()
+			if len(closes) < t.Slow+1 {
+				return true
+			}
+			fast := EMA(closes, t.Fast)
+			slow := EMA(closes, t.Slow)
+			last := len(closes) - 1
+			if fast[last] > slow[last] && closes[last] > slow[last] {
+				return true
+			}
+			if fast[last] < slow[last] && closes[last] < slow[last] {
+				return false
+			}
+		}
 		if len(closes) < 20 {
 			return true
 		}
@@ -1021,7 +1043,9 @@ func (s *BaseCRAStrategy) evaluateReverseExit(price float64) (bool, string) {
 	profit := st.ProfitPct(price)
 	// 反向止盈（#35）：未补仓+浮盈+反向信号。PendingAddCount 不计入——
 	// 在途补仓信号尚未成交，仓位仍是首单单档。
-	wantTP := tpArmed && st.PositionCount <= 1 && profit > 0
+	// 最小盈利阈值：浮盈必须覆盖双边手续费，否则"赚 0.08% 平仓"在 0.1%
+	// 手续费下是净亏（2026-12-01 实盘第一单即此情形）。
+	wantTP := tpArmed && st.PositionCount <= 1 && profit > 0 && profit >= p.ReverseTPMinProfit
 	// 反向止损（#36）：浮亏+反向信号，不限制补仓。
 	wantSL := p.ReverseStopLoss && profit < 0
 	if !wantTP && !wantSL {
@@ -1166,14 +1190,33 @@ func (s *BaseCRAStrategy) openIndicatorsConfirmed(side PositionSide) bool {
 	ema := EMATunables{Fast: p.EmaFast, Slow: p.EmaSlow}
 	macdMin := p.MacdSlow + p.MacdSignal + 2
 	emaMin := p.EmaSlow + 2
-	if p.OpenMacdEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenMacdPeriod, macdMin), true, p.OpenMacdPeriod, "macd", side, macd, ema) {
+	// 趋势判定前置（2026-12-01）：EMA 趋势既定方向又是第一道闸门，先于任何
+	// 进场触发评估。此前它排在 MACD 之后，等于"先问能不能进、再问方向对不对"。
+	if p.OpenTrendEmaEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenTrendEmaPeriod, emaMin), true, p.OpenTrendEmaPeriod, "ema_trend", side, macd, ema) {
+		s.setGateBlock("trend_ema")
 		return false
+	}
+	// 趋势跟随触发（trend_breakout）：趋势闸门已在前，这里只判突破，
+	// 不再要求 MACD 金叉——两者互斥，选 trend_breakout 时 MACD 只当参考不设闸。
+	if p.OpenMacdTrigger == "trend_breakout" {
+		if !BreakoutConfirmed(s.bars, p.OpenBreakoutLookback, side) {
+			s.setGateBlock("breakout")
+			return false
+		}
+	} else if p.OpenMacdEnabled {
+		bars := s.indicatorBars(p.OpenMacdPeriod, macdMin)
+		if p.OpenMacdTrigger == "dif_turn" {
+			if !MACDDifTurnConfirmed(bars, macd, side) {
+				s.setGateBlock("macd_dif_turn")
+				return false
+			}
+		} else if !IndicatorConfirmedWithTunables(bars, true, p.OpenMacdPeriod, "macd", side, macd, ema) {
+			s.setGateBlock("macd_cross")
+			return false
+		}
 	}
 	// A4：逆势 EMA=反转确认、顺势 EMA=顺向确认（旧版两者共用同一 "ema" 门槛）。
 	if p.OpenCounterEmaEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenCounterEmaPeriod, emaMin), true, p.OpenCounterEmaPeriod, "ema_counter", side, macd, ema) {
-		return false
-	}
-	if p.OpenTrendEmaEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenTrendEmaPeriod, emaMin), true, p.OpenTrendEmaPeriod, "ema_trend", side, macd, ema) {
 		return false
 	}
 	// 布林带开仓门槛（币富"布林带策略"）：跌破下轨收回/下轨向上拐点做多，镜像
@@ -1185,6 +1228,12 @@ func (s *BaseCRAStrategy) openIndicatorsConfirmed(side PositionSide) bool {
 		}
 	}
 	return true
+}
+
+// setGateBlock 记录"上一次开仓被哪道闸门挡住"，供运行时面板直接展示，
+// 不用再翻日志猜（2026-12-01 用户问"10 点为什么没开"时无任何可见依据）。
+func (s *BaseCRAStrategy) setGateBlock(gate string) {
+	s.lastGateBlock = gate
 }
 
 func (s *BaseCRAStrategy) addPositionConfirmed(cfg *AddPositionItem) bool {
