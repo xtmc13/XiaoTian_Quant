@@ -189,6 +189,12 @@ func (ctx *Context) Init(cfg *config.Config) error {
 	// 组合止损风险上限：按「所有持仓同时打到止损」汇总，超过权益 X% 拒绝新开仓。
 	// 默认关闭（0），因为单笔仓位风险要先用 R 计价压到同一量级再开，否则会
 	// 把正常开仓全部拦掉。开启：PORTFOLIO_STOP_RISK_PCT=1。
+	if v := os.Getenv("MAX_DAILY_LOSS_PCT"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 && f <= 100 {
+			riskCfg.MaxDailyLossPct = f
+			ctx.Logger.Info("daily loss lock limit configured", "pct", f)
+		}
+	}
 	if v := os.Getenv("PORTFOLIO_STOP_RISK_PCT"); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 && f <= 100 {
 			riskCfg.PortfolioStopRiskPct = f

@@ -37,6 +37,10 @@ services:
       - LOG_FORMAT=${LOG_FORMAT:-text}
       # API 文档（Swagger UI，默认开启；规范无敏感数据，生产可用 nginx 加访问控制）
       - API_DOCS_ENABLED=${API_DOCS_ENABLED:-true}
+      # 风控阈值：按当前 CRA 策略的量级标定（单笔止损风险约 3% 权益，
+      # 日亏上限约等于连续 3 笔止损；组合止损风险上限约等于 5 档补仓打满）
+      - MAX_DAILY_LOSS_PCT=${MAX_DAILY_LOSS_PCT:-9}
+      - PORTFOLIO_STOP_RISK_PCT=${PORTFOLIO_STOP_RISK_PCT:-15}
       # Exchange API keys
       - BINANCE_API_KEY=${BINANCE_API_KEY:-}
       - BINANCE_API_SECRET=${BINANCE_API_SECRET:-}
