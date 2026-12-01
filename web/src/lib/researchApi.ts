@@ -69,3 +69,46 @@ export const semiDivergenceApi = {
   scan: (params: { interval?: string; symbols?: string } = {}) =>
     api.get<SemiDivergenceResponse>('/research/semi-divergence', { params }),
 }
+
+// ── Edge 图谱（策略证据 × 当前适配度） ──
+
+export interface EdgeMarket {
+  symbol: string
+  price: number
+  funding_rate: number
+  funding_annual: number
+  next_funding_time: number
+  trend: 'up' | 'down' | 'flat' | 'unknown'
+  ema_dev_pct: number
+  atr_pct: number
+  atr_percentile: number
+  rsi14: number
+  change_24h_pct: number
+  error?: string
+}
+
+export interface EdgeItem {
+  key: string
+  name: string
+  thesis: string
+  evidence: number
+  evidence_note: string
+  source: string
+  effort: number
+  capital_floor: string
+  landing: string
+  verdict: string
+  score: number
+  score_note: string
+}
+
+export interface EdgeRadarResponse {
+  generated_at: number
+  market: EdgeMarket[]
+  edges: EdgeItem[]
+  note: string
+}
+
+export const edgeRadarApi = {
+  get: (params: { symbols?: string } = {}) => api.get<EdgeRadarResponse>('/research/edge-radar', { params }),
+}

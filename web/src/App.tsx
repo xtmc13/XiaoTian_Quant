@@ -27,6 +27,7 @@ const Backtest = lazyPage(() => import('./pages/Backtest'), 'Backtest')
 const PortfolioBacktest = lazyPage(() => import('./pages/PortfolioBacktest'), 'PortfolioBacktest')
 const FactorResearch = lazyPage(() => import('./pages/FactorResearch'), 'FactorResearch')
 const SemiDivergencePage = lazyPage(() => import('./pages/strategy/SemiDivergence'), 'SemiDivergencePage')
+const EdgeRadarPage = lazyPage(() => import('./pages/strategy/EdgeRadar'), 'EdgeRadarPage')
 const Settings = lazyPage(() => import('./pages/Settings'), 'Settings')
 const ExchangeAccount = lazyPage(() => import('./pages/ExchangeAccount'), 'ExchangeAccount')
 const IndicatorCommunity = lazyPage(() => import('./pages/IndicatorCommunity'), 'IndicatorCommunity')
@@ -158,6 +159,7 @@ function DocumentTitle() {
     '/strategy-leaderboard': '策略排行榜 - 小天量化',
     '/reconcile': '对账中心 - 小天量化',
     '/semi-divergence': '半神背离 - 小天量化',
+    '/edge-radar': 'Edge 图谱 - 小天量化',
 
     // Flat navigation titles
     '/market': 'AI分析 - 小天量化',
@@ -761,6 +763,14 @@ export default function App() {
                     element={
                       <PageShell>
                         <SemiDivergencePage />
+                      </PageShell>
+                    }
+                  />
+                  <Route
+                    path="/edge-radar"
+                    element={
+                      <PageShell>
+                        <EdgeRadarPage />
                       </PageShell>
                     }
                   />

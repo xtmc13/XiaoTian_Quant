@@ -41,6 +41,7 @@ export const pageLoaders: Record<string, () => Promise<unknown>> = {
   '/logs': () => import('@/pages/Logs'),
   '/reconcile': () => import('@/pages/Reconcile'),
   '/semi-divergence': () => import('@/pages/strategy/SemiDivergence'),
+  '/edge-radar': () => import('@/pages/strategy/EdgeRadar'),
 }
 
 export function prefetchRoute(path: string) {
