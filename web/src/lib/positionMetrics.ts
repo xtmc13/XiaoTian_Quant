@@ -54,6 +54,17 @@ export interface PositionSnapshot {
   fundingFee: number | null
   /** gateway 透出的口径/来源说明，用于区分推算值与账户实时值。 */
   riskDataSource: string | null
+  /** ── 交易所口径（全仓）：账户级真实值，未接入/未上报时为 null ── */
+  accountEquity: number | null
+  accountInitialMargin: number | null
+  accountMaintMargin: number | null
+  /** 真实保证金占用率（%）：初始保证金 ÷ 账户权益。 */
+  marginUsagePct: number | null
+  /** 真实距强平（%）：|强平价 − 标记价| ÷ 标记价。 */
+  distToLiqPct: number | null
+  /** "exchange"=交易所实时值；null=按配置 mmr 推算。 */
+  liquidationPriceSource: string | null
+  riskSnapshotAt: string | null
 }
 
 export interface PositionConsistency {
@@ -120,6 +131,13 @@ export function buildSnapshot(
     totalFees: pickNumber(strategy.total_fees),
     fundingFee: pickNumber(strategy.funding_fee),
     riskDataSource: strategy.risk_data_source ?? null,
+    accountEquity: pickNumber(strategy.account_equity),
+    accountInitialMargin: pickNumber(strategy.account_initial_margin),
+    accountMaintMargin: pickNumber(strategy.account_maint_margin),
+    marginUsagePct: pickNumber(strategy.margin_usage_pct),
+    distToLiqPct: pickNumber(strategy.dist_to_liq_pct),
+    liquidationPriceSource: strategy.liquidation_price_source ?? null,
+    riskSnapshotAt: strategy.risk_snapshot_at ?? null,
   }
 }
 

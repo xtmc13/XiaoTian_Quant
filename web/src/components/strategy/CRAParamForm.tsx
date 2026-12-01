@@ -56,6 +56,13 @@ export interface CRAParams {
   openCounterEmaPeriod: CRAIndicatorPeriod
   openTrendEmaEnabled: boolean
   openTrendEmaPeriod: CRAIndicatorPeriod
+  /** 趋势 EMA 快/慢线（趋势判定区块，排在开仓指标之前） */
+  trendEmaFast: number
+  trendEmaSlow: number
+  /** 进场触发口径：cross_close=等收盘金叉（最迟）/dif_turn=DIF 拐头/trend_breakout=突破前N根高点 */
+  openMacdTrigger: 'cross_close' | 'dif_turn' | 'trend_breakout'
+  /** trend_breakout 的回看根数（1~20） */
+  openBreakoutLookback: number
   // 布林带开仓门槛（引擎 2026-10-09 新增；默认关闭零行为变化）
   openBollingerEnabled: boolean
   openBollingerPeriod: CRAIndicatorPeriod
@@ -129,6 +136,10 @@ export const DEFAULT_CRA_PARAMS: CRAParams = {
   openCounterEmaPeriod: '15m',
   openTrendEmaEnabled: false,
   openTrendEmaPeriod: '15m',
+  trendEmaFast: 12,
+  trendEmaSlow: 26,
+  openMacdTrigger: 'cross_close',
+  openBreakoutLookback: 3,
   openBollingerEnabled: false,
   openBollingerPeriod: 'close',
   openIndicator: 'none',
@@ -180,8 +191,12 @@ export function withOpenIndicator(
     openMacdPeriod: cfg.open_macd_period as CRAParams['openMacdPeriod'],
     openCounterEmaEnabled: cfg.open_counter_ema_enabled,
     openCounterEmaPeriod: cfg.open_counter_ema_period as CRAParams['openCounterEmaPeriod'],
-    openTrendEmaEnabled: cfg.open_trend_ema_enabled,
-    openTrendEmaPeriod: cfg.open_trend_ema_period as CRAParams['openTrendEmaPeriod'],
+    // 趋势判定已独立成区块（①，排在开仓指标之前）：选进场指标不得覆盖它，
+    // 只有显式选了「趋势」类指标才顺带打开，避免用户先开趋势、再选指标被静默关掉。
+    openTrendEmaEnabled: cfg.open_trend_ema_enabled ? true : base.openTrendEmaEnabled,
+    openTrendEmaPeriod: cfg.open_trend_ema_enabled
+      ? (cfg.open_trend_ema_period as CRAParams['openTrendEmaPeriod'])
+      : base.openTrendEmaPeriod,
     openBollingerEnabled: cfg.open_bollinger_enabled,
     openBollingerPeriod: cfg.open_bollinger_period as CRAParams['openBollingerPeriod'],
   }
@@ -301,6 +316,59 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
     <div className={cn('space-y-4', className)}>
       {/* ── 开仓设置 ── */}
       <Section title="开仓设置">
+        {/* ③ 进场触发：趋势定了方向之后，用哪个口径认定「现在进场」。
+            cross_close=等 15m 收盘 MACD 金叉（旧默认，最迟）；dif_turn=DIF 由降转升即刻进；
+            trend_breakout=收盘突破前 N 根高点（与 MACD 闸门互斥，回测胜率最高的一档）。 */}
+        <div className="space-y-3 rounded-lg border border-quant-border p-3">
+          <div>
+            <div className="text-[11px] text-muted-foreground">③ 进场触发（何时算突破）</div>
+            <div className="mt-0.5 text-[10px] leading-relaxed text-muted-foreground/70">
+              方向由上面的趋势判定给出；这里只决定“等不等收盘”。
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { key: 'cross_close', label: '收盘金叉', desc: '等 K 线收盘且柱翻正，最迟' },
+                { key: 'dif_turn', label: 'DIF 拐头', desc: 'DIF 由降转升即进，提前 1~2 根' },
+                { key: 'trend_breakout', label: '趋势突破', desc: '收盘破前 N 根高点' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                title={t.desc}
+                onClick={() => update('openMacdTrigger', t.key)}
+                className={cn(
+                  'flex flex-col gap-1 rounded-lg border px-2 py-2 text-left transition-colors',
+                  value.openMacdTrigger === t.key
+                    ? 'border-quant-gold/30 bg-quant-gold/10 text-quant-gold'
+                    : 'border-quant-border text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <span className="text-xs">{t.label}</span>
+                <span className="text-[10px] leading-tight opacity-70">{t.desc}</span>
+              </button>
+            ))}
+          </div>
+          {value.openMacdTrigger === 'trend_breakout' && (
+            <div className="w-1/2">
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">突破回看根数</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={value.openBreakoutLookback}
+                onChange={(e) => update('openBreakoutLookback', Number(e.target.value))}
+                className={inputCls}
+              />
+              <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground/70">
+                收盘价突破前 N 根高点即进；N=3 胜率 55.6%，N=1 触发更多（56.5%）。
+              </p>
+            </div>
+          )}
+        </div>
+
         {showOpenFields && (
           <>
         <div className="grid grid-cols-2 gap-4">
@@ -419,6 +487,73 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
         </div>
           </>
         )}
+
+        {/* 趋势判定（方向闸门）：排在开仓指标之前——先定方向，再判进场。
+            引擎侧 openIndicatorsConfirmed 的第一道闸门就是它，界面顺序与执行顺序一致。 */}
+        <div className="space-y-3 rounded-lg border border-quant-border p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[11px] text-muted-foreground">① 趋势判定（方向闸门）</div>
+              <div className="mt-0.5 text-[10px] leading-relaxed text-muted-foreground/70">
+                先定方向：EMA 快线在慢线上方且收盘价站上慢线才允许做多，反之为做空。
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => update('openTrendEmaEnabled', !value.openTrendEmaEnabled)}
+              className={cn(
+                'shrink-0 px-3 py-1.5 rounded-lg text-xs border transition-colors',
+                value.openTrendEmaEnabled
+                  ? 'bg-quant-gold/10 border-quant-gold/30 text-quant-gold'
+                  : 'border-quant-border text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {value.openTrendEmaEnabled ? '已启用' : '未启用'}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">快线周期</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={value.trendEmaFast}
+                onChange={(e) => update('trendEmaFast', Number(e.target.value))}
+                disabled={!value.openTrendEmaEnabled}
+                className={cn(inputCls, !value.openTrendEmaEnabled && 'opacity-40')}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">慢线周期</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={value.trendEmaSlow}
+                onChange={(e) => update('trendEmaSlow', Number(e.target.value))}
+                disabled={!value.openTrendEmaEnabled}
+                className={cn(inputCls, !value.openTrendEmaEnabled && 'opacity-40')}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">监测周期</label>
+              <select
+                value={value.openTrendEmaPeriod}
+                onChange={(e) => update('openTrendEmaPeriod', e.target.value as CRAParams['openTrendEmaPeriod'])}
+                disabled={!value.openTrendEmaEnabled}
+                className={cn(inputCls, !value.openTrendEmaEnabled && 'opacity-40')}
+              >
+                <option value="close">跟随主周期</option>
+                <option value="5m">5 分钟</option>
+                <option value="15m">15 分钟</option>
+                <option value="30m">30 分钟</option>
+                <option value="1h">1 小时</option>
+                <option value="4h">4 小时</option>
+              </select>
+            </div>
+          </div>
+        </div>
 
         {/* 开仓指标（现货/合约一致：策略=指标+方向，可弹窗调参） */}
         <div className="space-y-2">
@@ -970,6 +1105,8 @@ interface ApiPayload {
   open_counter_ema_period: CRAIndicatorPeriod
   open_trend_ema_enabled: boolean
   open_trend_ema_period: CRAIndicatorPeriod
+  open_macd_trigger?: 'cross_close' | 'dif_turn' | 'trend_breakout'
+  open_breakout_lookback?: number
   open_bollinger_enabled: boolean
   open_bollinger_period: CRAIndicatorPeriod
   add_macd_enabled: boolean
@@ -1035,11 +1172,20 @@ export function craParamsToApiPayload(p: CRAParams): ApiPayload {
           open_bollinger_enabled: cfg.open_bollinger_enabled,
           open_bollinger_period: cfg.open_bollinger_period as ApiPayload['open_bollinger_period'],
           open_indicator: cfg.open_indicator,
-          indicator_params: cfg.indicator_params,
+          open_macd_trigger: p.openMacdTrigger,
+          open_breakout_lookback: p.openBreakoutLookback,
+          indicator_params: p.openTrendEmaEnabled
+            ? {
+                ...(cfg.indicator_params ?? {}),
+                trend_ema: { fast: p.trendEmaFast, slow: p.trendEmaSlow, period: p.openTrendEmaPeriod },
+              }
+            : cfg.indicator_params,
         }
       }
       return {
         open_macd_enabled: p.openMacdEnabled,
+        open_macd_trigger: p.openMacdTrigger,
+        open_breakout_lookback: p.openBreakoutLookback,
         open_macd_period: p.openMacdPeriod,
         open_counter_ema_enabled: p.openCounterEmaEnabled,
         open_counter_ema_period: p.openCounterEmaPeriod,
@@ -1047,6 +1193,9 @@ export function craParamsToApiPayload(p: CRAParams): ApiPayload {
         open_trend_ema_period: p.openTrendEmaPeriod,
         open_bollinger_enabled: p.openBollingerEnabled,
         open_bollinger_period: p.openBollingerPeriod,
+        indicator_params: p.openTrendEmaEnabled
+          ? { trend_ema: { fast: p.trendEmaFast, slow: p.trendEmaSlow, period: p.openTrendEmaPeriod } }
+          : undefined,
       }
     })(),
     add_macd_enabled: p.addMacdEnabled,
@@ -1132,6 +1281,23 @@ export function apiPayloadToCraParams(payload: Partial<ApiPayload>): CRAParams {
     openCounterEmaPeriod: payload.open_counter_ema_period ?? base.openCounterEmaPeriod,
     openTrendEmaEnabled: payload.open_trend_ema_enabled ?? base.openTrendEmaEnabled,
     openTrendEmaPeriod: payload.open_trend_ema_period ?? base.openTrendEmaPeriod,
+    openMacdTrigger:
+      (payload.open_macd_trigger as CRAParams['openMacdTrigger'] | undefined) ??
+      (payload as any).open_macd_trigger ??
+      base.openMacdTrigger,
+    openBreakoutLookback: Number(
+      payload.open_breakout_lookback ?? (payload as any).open_breakout_lookback ?? base.openBreakoutLookback
+    ),
+    trendEmaFast: Number(
+      ((payload.indicator_params as Record<string, any> | undefined)?.trend_ema as any)?.fast ??
+        (payload as any).ema_fast ??
+        base.trendEmaFast
+    ),
+    trendEmaSlow: Number(
+      ((payload.indicator_params as Record<string, any> | undefined)?.trend_ema as any)?.slow ??
+        (payload as any).ema_slow ??
+        base.trendEmaSlow
+    ),
     openBollingerEnabled: payload.open_bollinger_enabled ?? base.openBollingerEnabled,
     openBollingerPeriod: payload.open_bollinger_period ?? base.openBollingerPeriod,
     addMacdEnabled: payload.add_macd_enabled ?? base.addMacdEnabled,

@@ -15,6 +15,7 @@ export type OpenIndicatorKey =
   | 'none'
   | 'macd'
   | 'ema_cross'
+  | 'trend_ema'
   | 'ema_counter'
   | 'rsi'
   | 'bollinger'
@@ -222,6 +223,12 @@ export function buildOpenIndicatorConfig(
       cfg.open_trend_ema_period = period ?? 'close'
       cfg.indicator_params = { ema_cross: { ...params } }
       break
+    case 'trend_ema':
+      // 趋势方向闸门（引擎 openIndicatorsConfirmed 中排在最前）。
+      cfg.open_trend_ema_enabled = true
+      cfg.open_trend_ema_period = period ?? 'close'
+      cfg.indicator_params = { trend_ema: { ...params } }
+      break
     case 'ema_counter':
       // 引擎侧以"逆势 EMA"门槛承载（反转确认，open_counter_ema_* 键）。
       // open_indicator 标记键一并写入 'ema_counter'：引擎 openIndicatorsConfirmed
@@ -300,6 +307,7 @@ export function detectOpenIndicator(payload: Record<string, unknown>): {
     return { indicator: 'bollinger', params: { ...defaultIndicatorParams('bollinger'), ...sub }, custom: null }
   }
   if (payload.open_trend_ema_enabled === true) {
+    // 趋势判定已是独立区块（表单①），不再作为开仓指标卡出现；这里只回显既有 trend 记录。
     return { indicator: 'trend', params: defaultIndicatorParams('trend'), custom: null }
   }
   if (payload.open_counter_ema_enabled === true) {

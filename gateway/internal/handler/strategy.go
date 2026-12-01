@@ -651,6 +651,45 @@ func CreateStrategyConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// preservedConfigKeys 是「老前端不认识、重存会丢」的新增键。
+// 背景（2026-12-01 实证）：手机浏览器缓存旧增加包，用户在编辑页点保存时整包
+// config 不带这些键，服务端整体替换 config_json 后 open_macd_trigger /
+// open_trend_ema_enabled 等被静默清空，策略悄悄退回「等收盘金叉」的旧口径。
+// 规则：入参缺失 ⇒ 沿用库里的值；入参显式给了值（含 false / 0）⇒ 以入参为准，
+// 保持 PUT 的整体替换语义。
+var preservedConfigKeys = []string{
+	"open_macd_trigger",
+	"open_breakout_lookback",
+	"open_trend_ema_enabled",
+	"open_trend_ema_period",
+	"reverse_tp_min_profit",
+}
+
+func preserveRecentConfigKeys(incoming map[string]any, existingJSON string) {
+	if incoming == nil || strings.TrimSpace(existingJSON) == "" {
+		return
+	}
+	var existing map[string]any
+	if err := json.Unmarshal([]byte(existingJSON), &existing); err != nil {
+		return
+	}
+	for _, k := range preservedConfigKeys {
+		if _, has := incoming[k]; has {
+			continue
+		}
+		if v, ok := existing[k]; ok {
+			incoming[k] = v
+		}
+	}
+	// indicator_params.trend_ema 同理：老前端只回传它认识的那部分指标参数。
+	if _, has := incoming["indicator_params"]; has {
+		return
+	}
+	if v, ok := existing["indicator_params"]; ok {
+		incoming["indicator_params"] = v
+	}
+}
+
 func UpdateStrategyConfig(c *gin.Context) {
 	id := c.Param("id")
 	var body map[string]any
@@ -693,6 +732,7 @@ func UpdateStrategyConfig(c *gin.Context) {
 		item["strategy_mode"] = v
 	}
 	if config, ok := body["config"].(map[string]any); ok {
+		preserveRecentConfigKeys(config, getString(item, "config_json", ""))
 		mergeEngineSchedulingKeys(config, body)
 		data, _ := json.Marshal(config)
 		item["config_json"] = string(data)
@@ -2338,6 +2378,12 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 				} else {
 					result["risk_data_source"] = "费用为成交账本逐笔双边计提；资金费 paper 未结算按 0；现货或空仓策略无强平价"
 				}
+			}
+			// 实盘全仓口径（2026-12-01）：账户级权益/保证金占用率/强平价只能取交易所
+			// /fapi/v2/account + /fapi/v2/positionRisk。上面按配置 mmr 与单策略保证金
+			// 推算的强平价，在全仓共用一份权益时没有意义，有真实值时覆盖它。
+			if mode == "live" {
+				attachLiveRiskToStrategyView(result, strings.ToUpper(strings.TrimSpace(getString(it, "symbol", ""))), allowShort)
 			}
 		}
 	}
