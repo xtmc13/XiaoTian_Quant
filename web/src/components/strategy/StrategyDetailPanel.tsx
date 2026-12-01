@@ -318,10 +318,6 @@ export function StrategyDetailPanel({
                 value={(config.open_counter_ema_enabled ? `${config.open_counter_ema_period}` : '关闭') as string}
               />
               <DetailRow
-                label="顺势 EMA"
-                value={(config.open_trend_ema_enabled ? `${config.open_trend_ema_period}` : '关闭') as string}
-              />
-              <DetailRow
                 label="补仓 MACD"
                 value={(config.add_macd_enabled ? `${config.add_macd_period}` : '关闭') as string}
               />

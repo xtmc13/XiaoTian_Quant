@@ -1232,40 +1232,16 @@ func (s *BaseCRAStrategy) openIndicatorsConfirmed(side PositionSide) bool {
 	ema := EMATunables{Fast: p.EmaFast, Slow: p.EmaSlow}
 	macdMin := p.MacdSlow + p.MacdSignal + 2
 	emaMin := p.EmaSlow + 2
-	// 趋势判定前置（2026-12-01）：EMA 趋势既定方向又是第一道闸门，先于任何
-	// 进场触发评估。此前它排在 MACD 之后，等于"先问能不能进、再问方向对不对"。
-	if p.OpenTrendEmaEnabled {
-		var trendOK bool
-		if p.OpenTrendGateMode == "dif_slope" {
-			// 提前量档：只看 DIF 斜率，不再等 EMA 排列翻转。
-			trendOK = DIFSlopeAllows(s.indicatorBars(p.OpenTrendEmaPeriod, macdMin), macd, side)
-		} else {
-			trendOK = IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenTrendEmaPeriod, emaMin), true, p.OpenTrendEmaPeriod, "ema_trend", side, macd, ema)
-		}
-		if !trendOK {
-			s.setGateBlock("trend_ema")
-			return false
-		}
-	}
-	// 趋势跟随触发（trend_breakout）：趋势闸门已在前，这里只判突破，
-	// 不再要求 MACD 金叉——两者互斥，选 trend_breakout 时 MACD 只当参考不设闸。
-	if p.OpenMacdTrigger == "trend_breakout" {
-		if !BreakoutConfirmed(s.bars, p.OpenBreakoutLookback, side) {
-			s.setGateBlock("breakout")
-			return false
-		}
-	} else if p.OpenMacdEnabled {
+	// MACD 金叉直接进场（原始口径，2026-12-02 还原）：收盘柱翻正即开，
+	// 不做趋势 EMA 前置、不用突破/DIF 拐头替代金叉——用户明确"前面不要加任何拦截"。
+	if p.OpenMacdEnabled {
 		bars := s.indicatorBars(p.OpenMacdPeriod, macdMin)
-		if p.OpenMacdTrigger == "dif_turn" {
-			if !MACDDifTurnConfirmed(bars, macd, side) {
-				s.setGateBlock("macd_dif_turn")
-				return false
-			}
-		} else if !IndicatorConfirmedWithTunables(bars, true, p.OpenMacdPeriod, "macd", side, macd, ema) {
+		if !IndicatorConfirmedWithTunables(bars, true, p.OpenMacdPeriod, "macd", side, macd, ema) {
 			s.setGateBlock("macd_cross")
 			return false
 		}
 	}
+
 	// A4：逆势 EMA=反转确认、顺势 EMA=顺向确认（旧版两者共用同一 "ema" 门槛）。
 	if p.OpenCounterEmaEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenCounterEmaPeriod, emaMin), true, p.OpenCounterEmaPeriod, "ema_counter", side, macd, ema) {
 		return false
