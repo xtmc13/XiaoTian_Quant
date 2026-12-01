@@ -20,6 +20,8 @@ type Context struct {
 	MarginUsed       float64
 	PositionCount    int
 	NetExposure      float64
+	// OpenStopRisk 为「现有持仓+本单」全部打到止损时的组合亏损额（计价货币）。
+	OpenStopRisk float64
 	DailyOrderCount  int
 	DailyPnL         float64
 	MaxDrawdownPct   float64
@@ -437,6 +439,9 @@ type ManagerConfig struct {
 	// MinOrderIntervalMs is the minimum time (in milliseconds) between two
 	// orders on the same symbol. A value <= 0 disables the limit.
 	MinOrderIntervalMs int `json:"min_order_interval_ms"`
+	// PortfolioStopRiskPct 为组合止损风险上限（占权益百分比），按「所有持仓
+	// 同时打到止损」口径汇总；<=0 关闭。
+	PortfolioStopRiskPct float64 `json:"portfolio_stop_risk_pct"`
 	// MaxDailyLossPct 为 UTC 日累计亏损上限（占权益百分比），触达后锁存到下一个
 	// UTC 日；<=0 关闭锁存（只累计不拦截）。
 	MaxDailyLossPct float64 `json:"max_daily_loss_pct"`
@@ -460,6 +465,7 @@ func DefaultManagerConfig() ManagerConfig {
 		PriceSpikePct:        3.0,
 		MinOrderIntervalMs:   500,
 		MaxDailyLossPct:      2.0,
+		PortfolioStopRiskPct: 0, // 默认关闭：开启需与 R 计价配套，见 PORTFOLIO_STOP_RISK_PCT
 	}
 }
 
@@ -511,6 +517,7 @@ func (m *Manager) buildChecks(cfg ManagerConfig) []CheckFn {
 		ConcurrentOrders(cfg.MaxConcurrentOrders),
 		PositionLimit(cfg.MaxPositionPct),
 		NetExposure(cfg.MaxExposurePct),
+		PortfolioStopRisk(cfg.PortfolioStopRiskPct),
 		MaxDrawdown(cfg.MaxDrawdownPct),
 		ConsecutiveLossesCheck(cfg.MaxConsecutiveLosses),
 		FundingRate(cfg.MaxFundingRatePct),

@@ -30,6 +30,10 @@ type PositionData struct {
 	MarginMode       MarginMode   `json:"margin_mode,omitempty"` // cross | isolated
 	Margin           float64      `json:"margin,omitempty"`      // 占用保证金
 	LiquidationPrice float64      `json:"liquidation_price,omitempty"`
+	// StopPrice / StopLossRatio 记录建仓时的止损价位与止损距离（占成交价百分比）。
+	// 组合「所有持仓同时止损」口径的风险敞口要靠它算：数量×现价×止损距离。
+	StopPrice     float64 `json:"stop_price,omitempty"`
+	StopLossRatio float64 `json:"stop_loss_ratio,omitempty"`
 	MarketType       MarketType   `json:"market_type,omitempty"`
 }
 

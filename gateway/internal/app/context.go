@@ -186,6 +186,15 @@ func (ctx *Context) Init(cfg *config.Config) error {
 	if cfg.Risk.MaxDrawdown > 0 {
 		riskCfg.MaxDrawdownPct = cfg.Risk.MaxDrawdown
 	}
+	// 组合止损风险上限：按「所有持仓同时打到止损」汇总，超过权益 X% 拒绝新开仓。
+	// 默认关闭（0），因为单笔仓位风险要先用 R 计价压到同一量级再开，否则会
+	// 把正常开仓全部拦掉。开启：PORTFOLIO_STOP_RISK_PCT=1。
+	if v := os.Getenv("PORTFOLIO_STOP_RISK_PCT"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 && f <= 100 {
+			riskCfg.PortfolioStopRiskPct = f
+			ctx.Logger.Info("portfolio stop risk cap configured", "pct", f)
+		}
+	}
 	ctx.RiskManager = risk.NewManager(riskCfg)
 	ctx.PortfolioGuard = risk.NewPortfolioGuard(risk.DefaultGuardConfig())
 	// 发布为全局单例：HTTP 风控接口（/api/risk/config）与执行链路
@@ -1442,6 +1451,9 @@ func (ctx *Context) updatePortfolioFromContractFill(ord *model.OrderData, acct *
 			existing.Margin += margin
 			existing.Leverage = leverage
 			existing.MarginMode = ord.MarginMode
+			if r := ctx.resolveStopLossRatio(ord, price); r > 0 {
+				existing.StopLossRatio = r
+			}
 			if positionSide == model.PositionLong {
 				existing.UnrealizedPnL = (existing.CurrentPrice - existing.AvgEntryPrice) * existing.Quantity
 			} else {
@@ -1467,6 +1479,7 @@ func (ctx *Context) updatePortfolioFromContractFill(ord *model.OrderData, acct *
 				Margin:           margin,
 				MarketType:       ord.MarketType,
 				LiquidationPrice: calcLiquidationPrice(price, leverage, positionSide),
+				StopLossRatio:    ctx.resolveStopLossRatio(ord, price),
 			}
 			ctx.PortfolioManager.UpdatePosition(newPos)
 		}
@@ -1822,6 +1835,29 @@ func (ctx *Context) buildRiskContext(req *order.Request) (*risk.Context, bool) {
 		}
 	}
 
+	// 组合止损风险：按「所有持仓同时打到止损」汇总，候选新开仓按其止损距离计入。
+	openStopRisk := 0.0
+	if !isPaperExchangeName(req.Exchange) {
+		for _, pos := range ctx.PortfolioManager.GetLivePositions() {
+			ratio := pos.StopLossRatio
+			if ratio <= 0 {
+				ratio = defaultStopLossRatio
+			}
+			refPrice := pos.CurrentPrice
+			if refPrice <= 0 {
+				refPrice = pos.AvgEntryPrice
+			}
+			openStopRisk += pos.Quantity * refPrice * ratio
+		}
+	}
+	if !req.ClosePosition && !req.ReduceOnly && req.Quantity > 0 && price > 0 {
+		candRatio := defaultStopLossRatio
+		if req.SLPrice > 0 && math.Abs(price-req.SLPrice)/price < 1 {
+			candRatio = math.Abs(price-req.SLPrice) / price
+		}
+		openStopRisk += req.Quantity * price * candRatio
+	}
+
 	return &risk.Context{
 		Symbol:           req.Symbol,
 		CurrentPrice:     price,
@@ -1832,6 +1868,7 @@ func (ctx *Context) buildRiskContext(req *order.Request) (*risk.Context, bool) {
 		AvailableBalance: ctx.PortfolioManager.AvailableBalance(),
 		PositionCount:    positionCount,
 		NetExposure:      netExposure,
+		OpenStopRisk:     openStopRisk,
 		MaxDrawdownPct:   ctx.PortfolioManager.Drawdown(),
 		BidPrice:         bid,
 		AskPrice:         ask,
