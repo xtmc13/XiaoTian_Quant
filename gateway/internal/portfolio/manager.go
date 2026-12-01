@@ -951,7 +951,19 @@ func (m *Manager) netExposureAgainst(equity float64, paper bool) float64 {
 		if isPaperPosition(pos) != paper {
 			continue
 		}
-		totalExposure += math.Abs(pos.Quantity * pos.CurrentPrice)
+		notional := math.Abs(pos.Quantity * pos.CurrentPrice)
+		// 合约按保证金口径计入敞口：100x 下名义是权益的 700%，真实占用只有
+		// 7%。按名义计会让已开仓本身就把敞口顶穿上限，之后所有加仓单全被
+		// 自己拦死（2026-12-01 实盘：SOL 0.13@73.6 名义 9.57U/权益 1.34U =
+		// 687.8% > 100%，9 档补仓一步都走不了）。现货没有杠杆，仍按名义。
+		if pos.MarketType == model.MarketSwap {
+			if pos.Margin > 0 {
+				notional = pos.Margin
+			} else if pos.Leverage > 0 {
+				notional = notional / pos.Leverage
+			}
+		}
+		totalExposure += notional
 	}
 	m.mu.RUnlock()
 	return totalExposure / equity * 100
