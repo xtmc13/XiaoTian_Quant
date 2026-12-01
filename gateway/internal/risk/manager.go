@@ -35,6 +35,8 @@ type Context struct {
 	OrderPrice       float64
 	OrderQuantity    float64
 	OrderSide        model.OrderSide
+	// OrderSource 为订单来源标识（策略单形如 signal:<strategy>，人工单为空/manual）。
+	OrderSource string
 	Blacklist        map[string]bool
 
 	// ── Contract fields ──
@@ -247,7 +249,7 @@ func PositionLimit(maxPct float64) CheckFn {
 		maxPct = 50.0
 	}
 	return func(ctx *Context) error {
-		if ctx.TotalEquity <= 0 {
+		if ctx.TotalEquity <= 0 || IsStrategyOrder(ctx) {
 			return nil
 		}
 		notional := ctx.OrderPrice * ctx.OrderQuantity
@@ -273,7 +275,7 @@ func NetExposure(maxPct float64) CheckFn {
 		maxPct = 80.0
 	}
 	return func(ctx *Context) error {
-		if ctx.TotalEquity <= 0 {
+		if ctx.TotalEquity <= 0 || IsStrategyOrder(ctx) {
 			return nil
 		}
 		if ctx.NetExposure > maxPct {
@@ -291,7 +293,7 @@ func MaxDrawdown(maxPct float64) CheckFn {
 	return func(ctx *Context) error {
 		// No equity baseline (fresh account, paper default not yet snapshotted)
 		// or no measured drawdown → nothing meaningful to enforce, allow.
-		if ctx.TotalEquity <= 0 || ctx.MaxDrawdownPct <= 0 {
+		if ctx.TotalEquity <= 0 || ctx.MaxDrawdownPct <= 0 || IsStrategyOrder(ctx) {
 			return nil
 		}
 		if ctx.MaxDrawdownPct > maxPct {

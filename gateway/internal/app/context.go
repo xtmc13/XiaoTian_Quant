@@ -1870,6 +1870,7 @@ func (ctx *Context) buildRiskContext(req *order.Request) (*risk.Context, bool) {
 		OrderPrice:       price,
 		OrderQuantity:    req.Quantity,
 		OrderSide:        req.Side,
+		OrderSource:      req.Source,
 		TotalEquity:      equity,
 		AvailableBalance: ctx.PortfolioManager.AvailableBalance(),
 		PositionCount:    positionCount,
