@@ -360,6 +360,10 @@ func (ctx *Context) Init(cfg *config.Config) error {
 	// 15b. Start Advanced Order Engine (Iceberg/TWAP/VWAP)
 	ctx.wireAdvancedOrderEngine()
 
+	// 15c. 交易所侧兜底止损：真实持仓自动挂 closePosition STOP_MARKET，
+	// 网关挂掉/行情断/风控误拦平仓单时仍有交易所这一道闸。
+	ctx.startProtectiveStopWorker()
+
 	// 16. Wire StrategyEngine — signal → order placement + protection + broadcast
 	ctx.wireStrategyEngine()
 
@@ -439,6 +443,13 @@ func (ctx *Context) wireOrderManager() {
 
 	// ── Risk Check ──
 	om.RiskCheck = func(req *order.Request) error {
+		// 平仓/减仓只降风险：熔断打开、敞口超限一律不得拦平仓单（2026-12-01
+		// 实盘事故：15m 策略敞口 687.8% 触发 100% 上限 + 熔断，止损与反向止盈
+		// 的卖单被自家风控连拒，策略账本复位为空仓而交易所仍持 0.13 SOL，
+		// 仓位裸奔无人接管）。入场单仍走全量风控，风险只加不减才拦。
+		if req.ClosePosition || req.ReduceOnly {
+			return nil
+		}
 		riskCtx, priceSynthetic := ctx.buildRiskContext(req)
 		// P0-1 合成价保护：行情不可用时实盘单直接拒绝（paper 单维持现状）。
 		if err := rejectIfSyntheticPrice(priceSynthetic, req.Exchange); err != nil {
