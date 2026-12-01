@@ -30,6 +30,9 @@ services:
       - PYTHON_STRATEGY_URL=http://sandbox:8003
       # 独立部署的 Rust 撮合内核 gRPC 服务；空串则网关回退本地纯 Go 引擎。
       - MATCHING_ENDPOINT=${MATCHING_ENDPOINT:-matching:50051}
+      # 逐笔出场裁决外置：true = 交给 Rust ExitEngine，false/空 = Go 本地判定
+      - EXIT_ENGINE_ENABLED=${EXIT_ENGINE_ENABLED:-false}
+      - RUST_FEED=${RUST_FEED:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-text}
       # API 文档（Swagger UI，默认开启；规范无敏感数据，生产可用 nginx 加访问控制）
@@ -66,6 +69,7 @@ services:
       - DISCORD_PUBLIC_KEY=${DISCORD_PUBLIC_KEY:-}
     volumes:
       - gateway_data:/app/data
+      - gateway_runtime:/app/runtime
       # B 方案管理员开放工作区：agent.ai.file_root_admin（默认 /workspace）指向这里，
       # 仅角色=admin 的 agent 请求可读写；普通用户始终隔离在沙箱根
       - /home/ubuntu/XiaoTian_Quant:/workspace
@@ -223,6 +227,7 @@ services:
 
 volumes:
   gateway_data:
+  gateway_runtime:
   pg_data:
   redis_data:
 

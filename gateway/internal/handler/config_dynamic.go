@@ -541,7 +541,7 @@ func GetContractDefaults(c *gin.Context) {
 func CalculatePositionSizes(c *gin.Context) {
 	var req struct {
 		StrategyType     string  `json:"strategy_type" binding:"required"`
-		FirstOrderAmount float64 `json:"first_order_amount" binding:"required,min=1"`
+		FirstOrderAmount float64 `json:"first_order_amount" binding:"required,gt=0"`
 		OrderCount       int     `json:"order_count" binding:"required,min=1,max=20"`
 		DoubleFirstOrder bool    `json:"double_first_order"`
 	}

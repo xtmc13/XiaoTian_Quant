@@ -117,6 +117,9 @@ func ComponentHealth(c *gin.Context) {
 	}
 
 	// Exchange adapter
+	if appCtx.MarketWatch != nil {
+		components["market_freshness"] = appCtx.MarketWatch.Overall()
+	}
 	if appCtx.BinanceWS != nil {
 		components["binance_ws"] = "healthy"
 	} else {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ import (
 	"github.com/xiaotian-quant/gateway/internal/exchange"
 	"github.com/xiaotian-quant/gateway/internal/factor"
 	"github.com/xiaotian-quant/gateway/internal/logging"
+	"github.com/xiaotian-quant/gateway/internal/marketwatch"
 	"github.com/xiaotian-quant/gateway/internal/metrics"
 	"github.com/xiaotian-quant/gateway/internal/model"
 	"github.com/xiaotian-quant/gateway/internal/notify"
@@ -60,6 +62,9 @@ type Context struct {
 	Watchdog         *watchdog.Watchdog
 	Cache            cache.Cache
 	BinanceWS        *exchange.BinanceWSStream
+	// MarketWatch 行情新鲜度巡检：WS 断流 → 告警 + REST 补价，避免逐笔
+	// 止盈止损静默失效（2026-12-01）。
+	MarketWatch *marketwatch.Monitor
 	MatchingService  *service.MatchingService
 	FundingTracker   *risk.FundingFeeTracker
 	// PortfolioGuard 组合级风控守卫（D3）：按账户聚合敞口/保证金/日盈亏，
@@ -69,6 +74,8 @@ type Context struct {
 	// LiveGate 实盘总闸（handler 注入 canPlaceLiveOrder 同口径）：信号单
 	// exchange 非 paper 时下单前必过；nil 视为未接线，真实交易所单拒放。
 	LiveGate func(exchange string) error
+
+	watchCancel context.CancelFunc
 
 	mu      sync.Mutex
 	started bool
@@ -269,6 +276,69 @@ func (ctx *Context) Init(cfg *config.Config) error {
 		ctx.Logger.Info("Binance WebSocket stream started")
 	}
 
+	// 13a. 行情新鲜度巡检（last_tick_ts 心跳 + 断线降级）
+	//   3s 无 tick  → stale：告警 + 关掉判定输入前先切 REST 补价
+	//  30s 无 tick  → dead ：告警升级（WARN→ERROR）
+	// 补价走币安公开 REST（合约优先、现货兜底），合成 tick 回灌行情管道，
+	// 使 CRA 的逐笔止盈止损在 WS 挂掉时仍按真实价格工作。
+	ctx.MarketWatch = marketwatch.New(3*time.Second, 30*time.Second)
+	displaySyms := []string{"btcusdt", "ethusdt", "solusdt", "bnbusdt", "dogeusdt"}
+	// 有策略持仓的 symbol 用严格阈值（3s/30s），纯前端展示用宽松阈值（15s/90s），
+	// 否则现货稀疏 symbol 会反复 stale→fresh 刷告警。
+	strategySyms := map[string]bool{}
+	for _, cfg := range store.GetStrategyConfigs() {
+		if sym, _ := cfg["symbol"].(string); sym != "" {
+			strategySyms[strings.ToUpper(strings.TrimSpace(sym))] = true
+		}
+	}
+	var quietSyms []string
+	for _, sym := range displaySyms {
+		if strategySyms[strings.ToUpper(sym)] {
+			continue
+		}
+		quietSyms = append(quietSyms, sym)
+	}
+	ctx.MarketWatch.Watch(displaySyms...)
+	if len(quietSyms) > 0 {
+		ctx.MarketWatch.WatchQuiet(quietSyms...)
+	}
+	// 第二路心跳：Rust feed 的 last_tick_ts（2s 刷新一次本地缓存，回调无阻塞）。
+	// Rust 没有独立 WS 时这里静默不生效，巡检退回单路 Go WS。
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("EXIT_ENGINE_ENABLED")), "true") {
+		ep := strings.TrimSpace(os.Getenv("MATCHING_ENDPOINT"))
+		if ep == "" {
+			ep = "matching:50051"
+		}
+		if cli, err := adapter.SharedExitEngine(ep); err == nil && cli != nil {
+			if src := adapter.AsStreamSource(cli); src != nil {
+				ctx.MarketWatch.SetAltFreshness(marketwatch.NewRustFreshness(src))
+				ctx.Logger.Info("market freshness: cross-checking Rust feed heartbeat (" + ep + ")")
+			}
+		}
+	}
+	ctx.MarketWatch.SetPublish(ctx.BinanceWS.InjectTick)
+	ctx.MarketWatch.SetFallback(marketwatch.DefaultBinancePriceFetcher(nil))
+	ctx.MarketWatch.SetAlert(func(level, title, body string) {
+		ctx.Notifier.Send(notify.Message{Title: title, Content: body, Level: level})
+	})
+	ctx.BinanceWS.SetFreshnessRecorder(ctx.MarketWatch.MarkTick)
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	ctx.watchCancel = watchCancel
+	go ctx.MarketWatch.Run(watchCtx)
+	ctx.Logger.Info("market freshness watch started (fresh=3s, dead=30s)")
+
+	// 13b. 策略行情输入源切换：RUST_FEED=true 时 Rust 收行情、Go 只消费。
+	// 关掉本地 WS 的 tick 发布（保留 K 线/前端报价/兜底），避免同一笔成交计两次。
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("RUST_FEED")), "true") {
+		upper := make([]string, 0, len(displaySyms))
+		for _, s := range displaySyms {
+			upper = append(upper, strings.ToUpper(s))
+		}
+		ctx.BinanceWS.SetTickPublishEnabled(false)
+		startRustFeed(ctx, upper)
+		ctx.Logger.Info("RUST_FEED=true: strategy ticks sourced from Rust feed, local WS publish disabled")
+	}
+
 	// 14. Subscribe to risk alerts → notifier
 	ctx.EventBus.Subscribe("risk_notify", event.PrioNormal, func(evt event.Event) {
 		if alert, ok := evt.Data.(string); ok {
@@ -328,6 +398,11 @@ func (ctx *Context) Shutdown() {
 	ctx.started = false
 
 	ctx.Logger.Info("Shutting down...")
+
+	// Stop market freshness watch
+	if ctx.watchCancel != nil {
+		ctx.watchCancel()
+	}
 
 	// Stop accepting new data first
 	if ctx.BinanceWS != nil {
@@ -1915,6 +1990,11 @@ func (ctx *Context) wireStrategyEngine() {
 		// execution_mode=paper 与杠杆/TP/SL 配置被静默跳过，信号单直连真实交易所。
 		if cfg := findStrategyConfigForSignal(signal); cfg != nil {
 			applyStrategyExecConfig(req, cfg, string(signal.Direction))
+			if err := ctx.requireLiveReady(cfg, signal.Symbol); err != nil {
+				ctx.Logger.Error("实盘前置校验失败，已拒绝下单", "strategy", signal.Strategy, "symbol", signal.Symbol, "error", err.Error())
+				ctx.fireSignalOrderRejected(req)
+				return
+			}
 			if cj, ok := cfg["config_json"].(string); ok && cj != "" {
 				if craParams, err := cra.ParseCRAParams(cj); err == nil && craParams.IsContract() {
 					// Static TP/SL: pass to order manager for conditional order tracking.
@@ -2131,6 +2211,20 @@ func applyStrategyExecConfig(req *order.Request, cfg map[string]any, direction s
 	}
 }
 
+// requireLiveReady 实盘前置校验：策略声明 execution_mode=live，但拿不到交易所
+// 凭证时直接报错并拒绝下单——绝不静默落到 paper 撮合（2026-12-01 口径：
+// 实盘出问题就报错，不做自动回退）。
+func (ctx *Context) requireLiveReady(cfg map[string]any, symbol string) error {
+	em, _ := cfg["execution_mode"].(string)
+	if em != "live" {
+		return nil
+	}
+	if ex := ctx.resolveExchange(symbol); ex == "paper" {
+		return fmt.Errorf("实盘下单失败：未配置交易所 API Key（symbol=%s），已阻止下单", symbol)
+	}
+	return nil
+}
+
 // resolveSignalQuantity determines the order quantity from strategy config or defaults.
 func (ctx *Context) resolveSignalQuantity(signal model.Signal) float64 {
 	if signal.Qty > 0 {
@@ -2313,6 +2407,11 @@ func (ctx *Context) closePositionFromSignal(signal model.Signal) {
 		// 补 MarketType/杠杆/方向（此前按现货锁 base 钱包——查错钱包）。
 		if cfg := findStrategyConfigForSignal(signal); cfg != nil {
 			applyStrategyExecConfig(req, cfg, string(signal.Direction))
+			if err := ctx.requireLiveReady(cfg, signal.Symbol); err != nil {
+				ctx.Logger.Error("实盘前置校验失败，已拒绝下单", "strategy", signal.Strategy, "symbol", signal.Symbol, "error", err.Error())
+				ctx.fireSignalOrderRejected(req)
+				return
+			}
 		}
 		// 平仓单的持仓方向键按被平仓位方向钉死（BOTH 配置下 CLOSE 信号方向
 		// 不含持仓信息，applyStrategyExecConfig 会默认 LONG——平空 BUY 必须

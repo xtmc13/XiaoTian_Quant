@@ -455,11 +455,11 @@ func posFloat(m map[string]any, key string, def float64) float64 {
 
 // Validate checks CRA params against frontend/CRA constraints.
 func (p *CRAParams) Validate() error {
-	if p.FirstOrderAmount < 1 || p.FirstOrderAmount > 10000 {
-		return fmt.Errorf("first_order_amount must be between 1 and 10000")
+	if p.FirstOrderAmount <= 0 || p.FirstOrderAmount > 10000 {
+		return fmt.Errorf("first_order_amount must be greater than 0 and at most 10000")
 	}
-	if p.FirstOrderMultiplier < 1 || p.FirstOrderMultiplier > 10 {
-		return fmt.Errorf("first_order_multiplier must be between 1 and 10")
+	if p.FirstOrderMultiplier <= 0 || p.FirstOrderMultiplier > 10 {
+		return fmt.Errorf("first_order_multiplier must be greater than 0 and at most 10")
 	}
 	if p.OrderCount < 0 || p.OrderCount > 20 {
 		return fmt.Errorf("order_count must be between 0 and 20")

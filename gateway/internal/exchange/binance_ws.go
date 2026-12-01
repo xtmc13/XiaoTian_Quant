@@ -50,6 +50,12 @@ type BinanceWSStream struct {
 	onBar       func(bar model.Bar)
 	onKline     func(bar model.Bar, market string)
 	onRealPrice func(symbol string, price float64)
+	// tickPublishEnabled=false 时不再把本地 WS 的 tick 发到事件总线（策略输入
+	// 改由 Rust feed 供给，避免同一条行情被计两次）。
+	tickPublishEnabled bool
+	// onFreshTick 记录"真实 WS tick"到达（行情新鲜度巡检用）；
+	// REST 兜底的合成 tick 不走这里，避免兜底把自己伪装成健康。
+	onFreshTick func(symbol string, price float64)
 }
 
 // NewBinanceWSStream creates a new Binance WebSocket stream.
@@ -58,8 +64,9 @@ func NewBinanceWSStream(symbols []string, bus *event.EventBus) *BinanceWSStream 
 		symbols = []string{"btcusdt", "ethusdt", "solusdt"}
 	}
 	return &BinanceWSStream{
-		symbols:   symbols,
-		bus:       bus,
+		symbols:            symbols,
+		bus:                bus,
+		tickPublishEnabled: true,
 		stopCh:    make(chan struct{}),
 		reconnect: make(chan struct{}, 1),
 		prices:    make(map[string]float64),
@@ -311,6 +318,7 @@ func (s *BinanceWSStream) handleTrade(data json.RawMessage, stream string) {
 	s.prices[trade.Symbol] = price
 	s.pricesTs[trade.Symbol] = time.Now().UnixMilli()
 	s.pricesMu.Unlock()
+	s.recordFreshTick(trade.Symbol, price)
 
 	tick := model.Tick{
 		Symbol:    trade.Symbol,
@@ -321,8 +329,8 @@ func (s *BinanceWSStream) handleTrade(data json.RawMessage, stream string) {
 		Timestamp: trade.Time,
 	}
 
-	// Publish to event bus for strategies
-	if s.bus != nil {
+	// Publish to event bus for strategies（RUST_FEED=true 时由 Rust 流接管）
+	if s.bus != nil && s.tickPublishEnabled {
 		s.bus.PublishBlocking(event.Event{
 			Type:   event.TypeTick,
 			Symbol: trade.Symbol,
@@ -488,6 +496,7 @@ func (s *BinanceWSStream) handleMarkPrice(data json.RawMessage, stream string) {
 	s.prices[mark.Symbol] = price
 	s.pricesTs[mark.Symbol] = time.Now().UnixMilli()
 	s.pricesMu.Unlock()
+	s.recordFreshTick(mark.Symbol, price)
 
 	// Publish mark price event for contract position updates
 	if s.bus != nil {
@@ -770,6 +779,63 @@ func (s *BinanceWSStream) GetPriceFresh(symbol string, maxStale time.Duration) f
 		return 0
 	}
 	return p
+}
+
+
+// SetFreshnessRecorder 注入行情新鲜度记录钩子：每个**真实** WS tick 调一次。
+// 与 InjectTick（REST 兜底补价）严格区分，判活只看真实行情。
+func (s *BinanceWSStream) SetFreshnessRecorder(fn func(symbol string, price float64)) {
+	s.mu.Lock()
+	s.onFreshTick = fn
+	s.mu.Unlock()
+}
+
+// recordFreshTick 内部调用新鲜度钩子（nil 安全）。
+func (s *BinanceWSStream) recordFreshTick(symbol string, price float64) {
+	s.mu.RLock()
+	fn := s.onFreshTick
+	s.mu.RUnlock()
+	if fn != nil && price > 0 {
+		fn(symbol, price)
+	}
+}
+
+// InjectTick 把外部价格（断流时的 REST 补价）注入行情管道：写价格缓存、
+// 发事件总线、触发 onTick/onRealPrice——与真实 tick 等价，但**不**计入新鲜度。
+// 这样 WS 挂掉时逐笔止盈止损仍按真实价格工作（精度降到 1s），而巡检照旧报警。
+func (s *BinanceWSStream) InjectTick(tick model.Tick) {
+	if tick.Last <= 0 {
+		return
+	}
+	s.pricesMu.Lock()
+	s.prices[tick.Symbol] = tick.Last
+	s.pricesTs[tick.Symbol] = time.Now().UnixMilli()
+	s.pricesMu.Unlock()
+
+	if s.bus != nil {
+		s.bus.Publish(event.Event{
+			Type:   event.TypeTick,
+			Symbol: tick.Symbol,
+			Data:   tick,
+		})
+	}
+	s.mu.RLock()
+	onTick := s.onTick
+	onRealPrice := s.onRealPrice
+	s.mu.RUnlock()
+	if onTick != nil {
+		onTick(tick)
+	}
+	if onRealPrice != nil {
+		onRealPrice(tick.Symbol, tick.Last)
+	}
+}
+
+// SetTickPublishEnabled 控制是否把本地 WS tick 发布到事件总线。
+// RUST_FEED=true 时置 false：策略输入改由 Rust 的 StreamTicks 供给，
+// 本地 WS 仅保留 K 线、前端报价与兜底。
+func (s *BinanceWSStream) SetTickPublishEnabled(enabled bool) {
+	s.tickPublishEnabled = enabled
 }
 
 // SetOnTick sets the tick callback.

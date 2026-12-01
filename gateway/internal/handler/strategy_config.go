@@ -14,7 +14,7 @@ import (
 
 type martinConfig struct {
 	ID                   string  `json:"id"`
-	FirstOrderAmount     float64 `json:"first_order_amount" binding:"required,min=10,max=10000"`
+	FirstOrderAmount     float64 `json:"first_order_amount" binding:"required,gt=0,max=10000"`
 	OrderCount           int     `json:"order_count" binding:"required,min=3,max=10"`
 	AddPositionSpread    float64 `json:"add_position_spread" binding:"min=0.5,max=50"`
 	AddPositionCallback  float64 `json:"add_position_callback" binding:"min=0.01,max=0.5"`
@@ -60,7 +60,7 @@ func StrategyMartinDelete(c *gin.Context) {
 
 type wallStreetConfig struct {
 	ID                   string  `json:"id"`
-	FirstOrderAmount     float64 `json:"first_order_amount" binding:"required,min=10,max=10000"`
+	FirstOrderAmount     float64 `json:"first_order_amount" binding:"required,gt=0,max=10000"`
 	OrderCount           int     `json:"order_count" binding:"required,min=3,max=10"`
 	AddPositionSpread    float64 `json:"add_position_spread" binding:"min=0.5,max=50"`
 	AddPositionCallback  float64 `json:"add_position_callback" binding:"min=0.01,max=0.5"`
@@ -110,7 +110,7 @@ func StrategyWallStreetDelete(c *gin.Context) {
 // identical (including tags) to those structs.
 type strategyBotConfig struct {
 	ID                   string  `json:"id"`
-	FirstOrderAmount     float64 `json:"first_order_amount" binding:"required,min=10,max=10000"`
+	FirstOrderAmount     float64 `json:"first_order_amount" binding:"required,gt=0,max=10000"`
 	OrderCount           int     `json:"order_count" binding:"required,min=3,max=10"`
 	AddPositionSpread    float64 `json:"add_position_spread" binding:"min=0.5,max=50"`
 	AddPositionCallback  float64 `json:"add_position_callback" binding:"min=0.01,max=0.5"`
@@ -291,7 +291,7 @@ func FlashCrashCheckV2(c *gin.Context) {
 func PositionSizesCalculate(c *gin.Context) {
 	var req struct {
 		StrategyType     string  `json:"strategy_type" binding:"required,oneof=martin wallstreet"`
-		FirstOrderAmount float64 `json:"first_order_amount" binding:"required,min=1"`
+		FirstOrderAmount float64 `json:"first_order_amount" binding:"required,gt=0"`
 		OrderCount       int     `json:"order_count" binding:"required,min=1,max=15"`
 		DoubleFirstOrder bool    `json:"double_first_order"`
 	}

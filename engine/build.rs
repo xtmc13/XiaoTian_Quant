@@ -5,12 +5,16 @@
 //! 已安装 protoc（protoc --version 可识别）；CI/Docker 在构建镜像内提供。
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=../proto/matching/v1/matching.proto");
+    println!("cargo:rerun-if-changed=../proto/matching/v1/exit.proto");
 
     tonic_build::configure()
         .build_server(true)
         .build_client(true)
         .compile_protos(
-            &["../proto/matching/v1/matching.proto"],
+            &[
+                "../proto/matching/v1/matching.proto",
+                "../proto/matching/v1/exit.proto",
+            ],
             &["../proto"],
         )?;
 

@@ -891,8 +891,8 @@ func checkStrategyTypeConfigMatch(stype string, cfg map[string]any, explicitType
 		if !explicitType {
 			return nil
 		}
-		if getFloat(cfg, "first_order_amount", 0) < 1 {
-			return fmt.Errorf("参数与策略类型不匹配：%s 策略需要 first_order_amount（首单金额≥1）", stype)
+		if getFloat(cfg, "first_order_amount", 0) <= 0 {
+			return fmt.Errorf("参数与策略类型不匹配：%s 策略需要 first_order_amount（首单金额>0）", stype)
 		}
 		addDisabled := false
 		if v, ok := cfg["enable_add_position"].(bool); ok && !v {

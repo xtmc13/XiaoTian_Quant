@@ -96,6 +96,8 @@ func main() {
 		ai.ApplyConfig(aiCfg)
 	}
 	store.LoadStrategyConfigs()
+	// 逐笔出场裁决外置（EXIT_ENGINE_ENABLED=true 时交给 Rust ExitEngine）。
+	initExitEngine()
 	// 组合策略配置持久化（0056）：启动时从库重建内存 registry，
 	// 须在 store.InitDB() 之后；status 如实保留，不自动拉起运行态。
 	handler.LoadComboConfigsFromStore()
@@ -126,6 +128,10 @@ func main() {
 	} else if len(migrated) > 0 {
 		log.Printf("[vault] migrated plaintext credentials for: %v", migrated)
 	}
+
+	// 凭证密文以 PostgreSQL 为准（2026-12-01：/app/runtime 不再作为唯一存储，
+	// 重建容器不再丢交易所 API Key）。
+	store.SyncVaultWithDB()
 
 	// ── Grid bot runner: 7×24 real-market grid trading bots ──
 	// 价格源直接用 BinanceWS 内存价（零网络）；返回 0 时由 runner 跳过本轮。

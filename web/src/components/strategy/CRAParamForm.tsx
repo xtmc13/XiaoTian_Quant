@@ -308,9 +308,9 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
             <label className="text-[11px] text-muted-foreground mb-1.5 block">首单额度 (USDT)</label>
             <input
               type="number"
-              min={1}
+              min={0.1}
               max={10000}
-              step={10}
+              step={0.1}
               value={value.firstOrderAmount}
               onChange={(e) => update('firstOrderAmount', Number(e.target.value))}
               className={inputCls}
@@ -372,7 +372,7 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
             <label className="text-[11px] text-muted-foreground mb-1.5 block">首单加倍</label>
             <input
               type="number"
-              min={1}
+              min={0.1}
               max={10}
               step={0.1}
               value={value.firstOrderMultiplier}

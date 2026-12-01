@@ -19,8 +19,14 @@ log = "0.4"
 # gRPC 独立服务：tonic 框架 + protobuf 编解码
 tonic = "0.13"
 prost = "0.13"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "signal", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
+# 行情接入：币安 combined stream + rustls（alpine/musl 下无需 openssl）
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+# WebSocketStream 的 send() 来自 SinkExt
+futures-util = { version = "0.3", features = ["sink"] }
+# rustls 0.23 要求显式安装 CryptoProvider（否则 WS 握手 panic）
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [build-dependencies]
 tonic-build = "0.13"

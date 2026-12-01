@@ -600,7 +600,10 @@ func SaveConfig(cfg map[string]any) error {
 		return err
 	}
 	if vaultChanged {
-		return GetVault().SaveToFile(VaultFilePath)
+		if err := GetVault().SaveToFile(VaultFilePath); err != nil {
+			return err
+		}
+		return GetVault().SaveToDB()
 	}
 	return nil
 }

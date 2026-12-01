@@ -323,6 +323,11 @@ func (s *BaseCRAStrategy) OnTick(tick model.Tick, bus *event.EventBus) (*model.S
 	if !s.running || s.params == nil || s.flashDetector == nil {
 		return nil, nil
 	}
+	// 逐笔也按 symbol 过滤：tick 总线广播全部标的，混进其它标的的价格会让
+	// 止盈/止损按错误价格判定（2026-12-01 修复，与 bar 侧同口径）。
+	if tick.Symbol != "" && !strings.EqualFold(strings.TrimSpace(tick.Symbol), s.symbol) {
+		return nil, nil
+	}
 	s.flashDetector.AddPrice(tick.Last, tick.Timestamp)
 	if s.flashDetector.IsFlashCrash() {
 		if !s.state.WaterfallPaused {
@@ -336,7 +341,90 @@ func (s *BaseCRAStrategy) OnTick(tick model.Tick, bus *event.EventBus) (*model.S
 			s.logger.Info("waterfall protection resumed", "symbol", s.symbol)
 		}
 	}
+
+	// 实时出场（2026-12-01）：止盈/止损按逐笔价格判定，不再等 15m 收盘。
+	// 此前只在 OnBar 评估，盘中瞬间打穿移动止盈线、收盘又回落时，止盈会被
+	// 整根吞掉（用户可感知的"打到了却不止盈"）。
+	if sig := s.realtimeExit(tick.Last); sig != nil {
+		return sig, nil
+	}
 	return nil, nil
+}
+
+// realtimeExit 逐笔价格出场判定。
+//
+// 判定顺序（2026-12-01 起）：
+//  1. Rust ExitEngine（若已接入）：一次性回答「止损 / 移动止盈」该不该出。
+//     这是唯一一份规则实现，Go 只负责把仓位事实喂进去、把裁决执行掉。
+//  2. 反向止盈/止损：依赖 bar/MACD 事件，仍留在 Go（它需要指标序列）。
+//  3. 本地兜底：Rust 不可用时按原有 Go 逻辑判一遍，绝不让仓位裸奔。
+//
+// 调用方已持有 s.mu。在途平仓单（PendingCloseKind）或空仓时直接放行。
+func (s *BaseCRAStrategy) realtimeExit(price float64) *model.Signal {
+	p := s.params
+	st := s.state
+	if p == nil || st == nil || price <= 0 || !st.InPosition {
+		return nil
+	}
+	if st.PendingCloseKind != "" {
+		return nil
+	}
+
+	// 1) 远程裁决：止损 + 移动止盈。
+	if v, ok := s.judgeExit(price); ok {
+		if v.PeakProfit > st.HighestProfitPct {
+			st.HighestProfitPct = v.PeakProfit
+		}
+		if v.Exit {
+			reason := "cra " + v.Reason
+			s.logger.Info("cra exit (rust judge)",
+				"symbol", s.symbol, "price", price, "reason", v.Reason,
+				"profit", v.ProfitPct, "peak", v.PeakProfit, "drawdown", v.Drawdown)
+			if v.Qty > 0 && v.Qty < st.TotalQty {
+				st.PendingCloseKind = "full"
+				st.PendingCloseQty = v.Qty
+				return s.signal("CLOSE", v.Qty, reason)
+			}
+			st.ExitPosition()
+			return s.signal("CLOSE", 0, reason)
+		}
+		// 价格规则未触发时，反向信号仍可出场（bar 级事件，Go 独占）。
+		if s.isContract {
+			if ok2, kind := s.evaluateReverseExit(price); ok2 {
+				st.PendingCloseKind = kind
+				st.PendingCloseQty = st.TotalQty
+				return s.signal("CLOSE", 0, "cra "+reverseExitReason(kind))
+			}
+		}
+		return nil
+	}
+
+	// 2) 本地兜底（Rust 不可用）。
+	if s.isContract && st.CheckStopLoss(price, p) {
+		s.logger.Info("cra stop loss (tick, local)", "symbol", s.symbol, "price", price)
+		st.ExitPosition()
+		return s.signal("CLOSE", 0, "cra stop loss")
+	}
+	if s.isContract {
+		if ok, kind := s.evaluateReverseExit(price); ok {
+			st.PendingCloseKind = kind
+			st.PendingCloseQty = st.TotalQty
+			s.logger.Info("cra reverse exit (tick)", "symbol", s.symbol, "price", price, "kind", kind)
+			return s.signal("CLOSE", 0, "cra "+reverseExitReason(kind))
+		}
+	}
+	if ok, qty, kind := s.evaluateTakeProfit(price); ok {
+		if qty <= 0 || qty >= st.TotalQty {
+			s.logger.Info("cra take profit (tick, local)", "symbol", s.symbol, "price", price)
+			st.ExitPosition()
+			return s.signal("CLOSE", 0, "cra take profit")
+		}
+		st.PendingCloseKind = kind
+		st.PendingCloseQty = qty
+		s.logger.Info("cra partial take profit (tick, local)", "symbol", s.symbol, "price", price, "kind", kind, "qty", qty)
+		return s.signal("CLOSE", qty, "cra partial take profit")
+	}
+	return nil
 }
 
 func (s *BaseCRAStrategy) OnOrderBook(ob model.OrderBookData, bus *event.EventBus) (*model.Signal, error) {

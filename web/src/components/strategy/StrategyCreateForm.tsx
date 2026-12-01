@@ -536,8 +536,8 @@ export function useStrategyCreateForm(
     // ── P0-4 类型-参数防呆 ──
     const craType = isCRAStrategyType(strategyType)
     if (craType) {
-      if (!craParams.firstOrderAmount || craParams.firstOrderAmount < 1) {
-        toast('error', '参数与策略类型不匹配：智能补仓策略需要首单金额 ≥ 1')
+      if (!craParams.firstOrderAmount || craParams.firstOrderAmount < 0.1) {
+        toast('error', '参数与策略类型不匹配：智能补仓策略需要首单金额 ≥ 0.1')
         return
       }
       if (craParams.enableAddPosition && craParams.addPositions.length === 0) {

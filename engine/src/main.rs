@@ -23,11 +23,17 @@ use xt_matching::{
 // ── Generated protobuf stubs ──────────────────────────────────────────────
 
 #[allow(clippy::all, unused_qualifications)]
-mod pb {
+pub(crate) mod pb {
     include!(concat!(env!("OUT_DIR"), "/matching.v1.rs"));
 }
 
+use pb::exit_engine_server::ExitEngineServer;
 use pb::matching_engine_server::{MatchingEngine as MatchingEngineSvc, MatchingEngineServer};
+
+mod exit_engine;
+mod feed;
+use exit_engine::ExitServiceImpl;
+use feed::Feed;
 
 // ── String <-> enum mapping (aligned with the FFI JSON wire format) ───────
 
@@ -343,10 +349,18 @@ impl MatchingEngineSvc for MatchingServiceImpl {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // rustls 0.23：进程级 CryptoProvider 必须显式安装，否则首个 TLS 握手会 panic。
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let registry = Arc::new(Registry {
         engines: RwLock::new(HashMap::new()),
     });
     let service = MatchingServiceImpl { registry };
+
+    // 行情订阅：订阅表由 Go 侧 WatchSymbols 下发（为空时循环空转等待）。
+    let feed = Arc::new(Feed::new());
+    feed.clone().spawn();
+    let exit_svc = ExitServiceImpl::new(Some(feed.clone()));
 
     let bind = std::env::var("MATCHING_BIND").unwrap_or_else(|_| "0.0.0.0:50051".into());
     let addr: std::net::SocketAddr = bind.parse()?;
@@ -355,6 +369,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tonic::transport::Server::builder()
         .add_service(MatchingEngineServer::new(service))
+        .add_service(ExitEngineServer::new(exit_svc))
         .serve_with_shutdown(addr, async {
             let _ = tokio::signal::ctrl_c().await;
             println!("shutting down matching gRPC service");

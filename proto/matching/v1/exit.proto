@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+// XiaoTianQuant 出场判定服务契约（Rust 侧）。
+//
+// 定位：把"逐笔价格 → 是否止盈/止损"的判定从 Go 策略进程里搬到 Rust。
+// Go 仍持有仓位状态、风控、下单、持久化；Rust 只吃一次价格报价，回一个裁决，
+// 全程无 I/O、无锁竞争、O(档数)。
+//
+// 口径与 Go 侧 CRA 完全对齐（迁移期要能逐位对拍）：
+//   profit_pct = (price - entry) / entry           （多头）
+//   profit_pct = (entry - price) / entry           （空头）
+//   peak_profit_pct 由调用方回传（Go 是状态持有者，Rust 无状态）
+//   移动止盈：取 ratio <= peak 的最后一档 drawback，peak - profit >= drawback 触发
+//   比例止损：-profit >= stop_loss_ratio 触发
+//
+// side: "buy" | "sell"（与 matching.v1 其它契约同口径）
+
+package matching.v1;
+
+option go_package = "github.com/xiaotian-quant/gateway/internal/adapter/matchingpb;matchingpb";
+
+service ExitEngine {
+  // 单次出场裁决：输入仓位与当前价，返回是否出场、原因与最新峰值。
+  rpc Evaluate(ExitEvaluateRequest) returns (ExitDecision);
+  // 存活探测（含版本号 + 每个 symbol 的行情心跳），供网关自检与新鲜度巡检。
+  rpc Health(ExitHealthRequest) returns (ExitHealthResponse);
+  // 声明网关关心的 symbol（幂等，全量覆盖）。行情接入 Rust 后按此订阅 WS；
+  // 在此之前仅用于让 Health 能逐个 symbol 汇报心跳，便于迁移期对拍。
+  rpc WatchSymbols(ExitWatchRequest) returns (ExitWatchResponse);
+  // 逐笔行情流：Rust 收币安 WS，把真实 trade / markPrice 推给 Go。
+  // 迁移期开关 RUST_FEED=true 后，Go 侧不再用本地 WS 喂策略，改吃这条流。
+  rpc StreamTicks(ExitTickRequest) returns (stream ExitTick);
+}
+
+// 订阅范围：空 = 全部（与 WatchSymbols 的订阅表一致）。
+message ExitTickRequest {
+  repeated string symbols = 1;
+}
+
+// 一条行情。kind: trade | mark_price。
+message ExitTick {
+  string symbol = 1;
+  double price = 2;
+  int64 ts_ms = 3;   // 本地接收时刻（毫秒）
+  string kind = 4;
+}
+
+// 移动止盈的一档：浮盈达到 ratio 后，回撤 drawback 即触发。
+message ExitTier {
+  double ratio = 1;
+  double drawback = 2;
+}
+
+message ExitEvaluateRequest {
+  string symbol = 1;
+  string side = 2;            // buy | sell
+  double entry_price = 3;
+  double qty = 4;             // 当前持仓数量（用于裁决回报，Rust 不做分仓）
+  double price = 5;           // 当前逐笔价
+  double peak_profit_pct = 6; // 调用方记录的浮盈峰值（0 表示尚无峰值）
+  double stop_loss_ratio = 7; // >0 才启用比例止损
+  repeated ExitTier tiers = 8;
+}
+
+message ExitDecision {
+  bool exit = 1;
+  string reason = 2;      // stop_loss | moving_take_profit | ""
+  double qty = 3;         // 建议平仓数量，0 = 全平
+  double profit_pct = 4;
+  double peak_profit_pct = 5; // 回传更新后的峰值，调用方需写回
+  double drawdown = 6;
+}
+
+message ExitHealthRequest {}
+
+message ExitHealthResponse {
+  string status = 1;
+  string version = 2;
+  // 服务端时钟，供 Go 侧校正"跨进程年龄"（时钟漂移会让心跳误判）。
+  int64 server_time_ms = 3;
+  // 每个 symbol 的行情心跳。Go 侧据此判断 Rust 是否真的在收行情。
+  repeated ExitStreamStatus streams = 4;
+}
+
+// 单个 symbol 的行情流状态。
+message ExitStreamStatus {
+  string symbol = 1;
+  bool connected = 2;          // WS 是否已连接（feed 未上线时恒 false）
+  int64 last_tick_ts_ms = 3;   // 最后一次 tick 时间戳，0 = 从未收到
+  uint64 tick_count = 4;
+  uint64 reconnect_count = 5;
+  string last_error = 6;
+}
+
+message ExitWatchRequest {
+  repeated string symbols = 1;
+}
+
+message ExitWatchResponse {
+  repeated string symbols = 1;
+  string status = 2;
+}
