@@ -2050,7 +2050,13 @@ func (ctx *Context) wireStrategyEngine() {
 			return
 		}
 
-		ord, err := order.GetOrderManager().PlaceOrder(req)
+		var ord *model.OrderData
+		var err error
+		if req.LimitTimeoutMs > 0 {
+			ord, _, err = order.GetLimitMarketTracker().PlaceLimitThenMarket(req, time.Duration(req.LimitTimeoutMs)*time.Millisecond)
+		} else {
+			ord, err = order.GetOrderManager().PlaceOrder(req)
+		}
 		if err != nil {
 			ctx.Logger.Warn("Signal order failed",
 				"strategy", signal.Strategy,
@@ -2213,6 +2219,26 @@ func applyStrategyExecConfig(req *order.Request, cfg map[string]any, direction s
 		}
 	default:
 		req.PositionSide = model.PositionLong
+	}
+	// post_only: 限价挂在信号价内侧 offset，成交按 maker 计费；超时由 LimitMarketTracker 撤单并市价补
+	if craParams.EntryOrderMode == "post_only" {
+		if px, ok := getLastPriceSource(req.Symbol); ok && px > 0 {
+			off := craParams.EntryPostOnlyOffsetBps / 10000.0
+			if off <= 0 {
+				off = 0.0002
+			}
+			if req.PositionSide == model.PositionShort {
+				req.Price = px * (1 + off)
+			} else {
+				req.Price = px * (1 - off)
+			}
+			req.OrderType = model.TypeLimit
+			tmo := craParams.EntryPostOnlyTimeoutSec
+			if tmo <= 0 {
+				tmo = 300
+			}
+			req.LimitTimeoutMs = int64(tmo) * 1000
+		}
 	}
 }
 

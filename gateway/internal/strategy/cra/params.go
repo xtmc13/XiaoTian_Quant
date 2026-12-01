@@ -132,6 +132,13 @@ type CRAParams struct {
 	// 浮盈 +0.08% 就平仓，毛利 0.0078U 被双边 0.0096U 手续费吃光，净亏 0.0018U。
 	ReverseTPMinProfit float64 `json:"reverse_tp_min_profit"`
 
+	// EntryOrderMode 开仓下单方式: market(默认,taker市价) | post_only(限价挂单,maker费率,超时转市价)
+	EntryOrderMode string `json:"entry_order_mode"`
+	// EntryPostOnlyOffsetBps 挂单相对信号价的偏移(bp,1bp=0.01%)，默认2bp
+	EntryPostOnlyOffsetBps float64 `json:"entry_post_only_offset_bps"`
+	// EntryPostOnlyTimeoutSec 挂单超时秒数，超时撤单并市价补，默认300
+	EntryPostOnlyTimeoutSec int `json:"entry_post_only_timeout_sec"`
+
 	// Contract burn
 	BurnGlobalEnabled    bool    `json:"burn_global_enabled"`
 	BurnGlobalThreshold  int     `json:"burn_global_threshold"`
@@ -379,6 +386,9 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 		p.ReverseTPMinProfit = 0
 	}
 
+	p.EntryOrderMode = strVal(raw, "entry_order_mode", "market")
+	p.EntryPostOnlyOffsetBps = numFloat(raw, "entry_post_only_offset_bps", 2)
+	p.EntryPostOnlyTimeoutSec = numInt(raw, "entry_post_only_timeout_sec", 300)
 	p.BurnGlobalEnabled = boolVal(raw, "burn_global_enabled", false)
 	p.BurnGlobalThreshold = numInt(raw, "burn_global_threshold", 5)
 	p.BurnGlobalCloseRatio = numFloat(raw, "burn_global_close_ratio", defaultBurnGlobalCloseRatio)
