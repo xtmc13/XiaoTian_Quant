@@ -364,6 +364,20 @@ func (ctx *Context) Init(cfg *config.Config) error {
 	// 网关挂掉/行情断/风控误拦平仓单时仍有交易所这一道闸。
 	ctx.startProtectiveStopWorker()
 
+	// 15c-2. R 计价注入账户权益来源（取不到权益时 R 计价自动跳过）。
+	if ctx.PortfolioManager != nil {
+		cra.EquityProvider = func() float64 { return ctx.PortfolioManager.TotalEquity() }
+	}
+
+	// 15d. UTC 日亏锁存喂价：30s 采样账户累计已实现盈亏，触达 2% 后停开新仓。
+	if ctx.PortfolioManager != nil {
+		risk.GetManager().StartDailyLossFeeder(
+			func() float64 { return ctx.PortfolioManager.TotalPnL() },
+			func() float64 { return ctx.PortfolioManager.TotalEquity() },
+			30*time.Second,
+		)
+	}
+
 	// 16. Wire StrategyEngine — signal → order placement + protection + broadcast
 	ctx.wireStrategyEngine()
 

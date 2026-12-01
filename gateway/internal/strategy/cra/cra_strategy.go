@@ -881,15 +881,43 @@ func (s *BaseCRAStrategy) signal(direction string, qty float64, reason string) *
 	return sig
 }
 
+// EquityProvider 由 app 层注入，返回当前账户权益（计价货币）。
+// 为 nil 时 R 计价不生效，完全沿用原有首单金额口径。
+var EquityProvider func() float64
+
 func (s *BaseCRAStrategy) entryQty(price, multiplier float64) float64 {
 	if price <= 0 {
 		return 0
 	}
 	notional := s.params.FirstOrderAmount * multiplier
+	qty := notional / price
 	if s.isContract {
-		return (notional * s.params.Leverage) / price
+		qty = (notional * s.params.Leverage) / price
 	}
-	return notional / price
+	if qtyR := s.riskBasedQty(price); qtyR > 0 && qtyR < qty {
+		return qtyR
+	}
+	return qty
+}
+
+// riskBasedQty R 计价首单数量：qty = 权益 × RiskPerTradePct% / (价格 × StopLossRatio)，
+// 与 swing-sentinel 的 sizePosition 同口径（先定风险敞口，再折算数量），
+// 只在结果小于原首单口径时生效，作为上限而不是放大。
+func (s *BaseCRAStrategy) riskBasedQty(price float64) float64 {
+	pct := s.params.RiskPerTradePct
+	ratio := s.params.StopLossRatio
+	if pct <= 0 || ratio <= 0 || EquityProvider == nil {
+		return 0
+	}
+	equity := EquityProvider()
+	if equity <= 0 {
+		return 0
+	}
+	stopDistance := price * ratio
+	if stopDistance <= 0 {
+		return 0
+	}
+	return equity * pct / 100 / stopDistance
 }
 
 // followTrendMaxMultiplier 顺势而为首单放大倍数硬上限（币富名词解释 #13：

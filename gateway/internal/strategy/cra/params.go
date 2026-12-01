@@ -118,6 +118,11 @@ type CRAParams struct {
 	WaterfallProtection float64 `json:"waterfall_protection"`
 
 	// Contract stop loss
+	// RiskPerTradePct 为 R 计价仓位上限（占权益百分比，<=0 关闭）。
+	// 生效时首单数量 = 权益 × RiskPerTradePct% / (价格 × StopLossRatio)，
+	// 只作为上限，不放大既有 first_order_amount 口径。
+	RiskPerTradePct float64 `json:"risk_per_trade_pct"`
+
 	StopLossEnabled bool    `json:"stop_loss_enabled"`
 	StopLossType    string  `json:"stop_loss_type"` // "ratio" | "amount" | "price"
 	StopLossRatio   float64 `json:"stop_loss_ratio"`
@@ -376,6 +381,7 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 	p.StopLossEnabled = boolVal(raw, "stop_loss_enabled", false)
 	p.StopLossType = strVal(raw, "stop_loss_type", "ratio")
 	p.StopLossRatio = numFloat(raw, "stop_loss_ratio", 0)
+	p.RiskPerTradePct = numFloat(raw, "risk_per_trade_pct", 0)
 	p.StopLossAmount = numFloat(raw, "stop_loss_amount", 0)
 	p.StopLossPrice = numFloat(raw, "stop_loss_price", 0)
 
@@ -514,6 +520,9 @@ func posFloat(m map[string]any, key string, def float64) float64 {
 func (p *CRAParams) Validate() error {
 	if p.FirstOrderAmount <= 0 || p.FirstOrderAmount > 10000 {
 		return fmt.Errorf("first_order_amount must be greater than 0 and at most 10000")
+	}
+	if p.RiskPerTradePct < 0 || p.RiskPerTradePct > 5 {
+		return fmt.Errorf("risk_per_trade_pct must be between 0 and 5")
 	}
 	if p.FirstOrderMultiplier <= 0 || p.FirstOrderMultiplier > 10 {
 		return fmt.Errorf("first_order_multiplier must be greater than 0 and at most 10")

@@ -408,6 +408,12 @@ type Manager struct {
 	riskEvents        []model.RiskAlert
 	resetDay          string
 
+	// UTC 日亏锁存（移植自 swing-sentinel）。utcDay 为当前 UTC 自然日，
+	// utcDayPnL 为当日累计已实现盈亏，utcDayLocked 为锁存标志。
+	utcDay       string
+	utcDayPnL    float64
+	utcDayLocked bool
+
 	// Callback
 	OnRiskAlert func(alert model.RiskAlert)
 }
@@ -431,6 +437,9 @@ type ManagerConfig struct {
 	// MinOrderIntervalMs is the minimum time (in milliseconds) between two
 	// orders on the same symbol. A value <= 0 disables the limit.
 	MinOrderIntervalMs int `json:"min_order_interval_ms"`
+	// MaxDailyLossPct 为 UTC 日累计亏损上限（占权益百分比），触达后锁存到下一个
+	// UTC 日；<=0 关闭锁存（只累计不拦截）。
+	MaxDailyLossPct float64 `json:"max_daily_loss_pct"`
 }
 
 func DefaultManagerConfig() ManagerConfig {
@@ -450,6 +459,7 @@ func DefaultManagerConfig() ManagerConfig {
 		MaxVolatilityPct:     2.0,
 		PriceSpikePct:        3.0,
 		MinOrderIntervalMs:   500,
+		MaxDailyLossPct:      2.0,
 	}
 }
 
@@ -532,6 +542,19 @@ func (m *Manager) Check(ctx *Context) error {
 
 	// Update daily counter
 	m.updateDaily()
+
+	// UTC 日亏锁存：触达当日亏损上限后拒绝新开仓，直到下一个 UTC 日。
+	if err := m.checkDailyLossLock(); err != nil {
+		alert := model.RiskAlert{
+			Level:     "CRITICAL",
+			CheckName: "daily_loss_lock",
+			Message:   err.Error(),
+			Symbol:    ctx.Symbol,
+			Timestamp: time.Now().UnixMilli(),
+		}
+		m.recordRiskEvent(alert)
+		return err
+	}
 
 	// Populate fields managed by the manager itself so standalone check
 	// functions see the current runtime state.
