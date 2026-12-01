@@ -760,6 +760,10 @@ func UpdateStrategyConfig(c *gin.Context) {
 	persistStrategyConfigToDB(item)
 	// 策略级 protections 热重载：运行中的策略按新 config_json 重建/清除
 	refreshStrategyProtection(id, item)
+	// 参数热重载（保存即生效）：杠杆/首单金额/止盈止损等只在 Start 时快照进
+	// 内存，只写库会让运行中的实例继续按旧参数下单（实证：改杠杆后首单名义
+	// 仍按旧值算，被本地 MIN_NOTIONAL 拦掉）。空仓立即重建，持仓则挂起等平仓。
+	go ReloadStrategyAfterUpdate(id)
 	resp := gin.H{"status": "ok"}
 	if em, ok := body["execution_mode"].(string); ok && strings.ToLower(strings.TrimSpace(em)) != "paper" && getString(item, "execution_mode", "") == "paper" {
 		resp["forced_paper"] = true
@@ -1240,6 +1244,7 @@ func BatchDeleteConfigs(c *gin.Context) {
 // 之后每 60s 复查一次（防御启动时行情/组件未就绪导致的恢复失败）。
 // 此前服务器每次重启后策略都处于"DB 说 running、引擎是空"的假死状态。
 func ResumeRunningStrategiesLoop() {
+	startPendingReloadLoop()
 	resume := func() {
 		for _, item := range store.GetStrategyConfigs() {
 			if getString(item, "status", "") != "running" {

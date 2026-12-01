@@ -668,14 +668,19 @@ func (ctx *Context) wireOrderManager() {
 							if lev < 1 {
 								lev = 1
 							}
-							if err := binance.SetLeverage(ord.Symbol, lev); err != nil {
-								return nil, fmt.Errorf("设置合约杠杆失败 %s@%dx: %w", ord.Symbol, lev, err)
+							// 目标杠杆不被交易所接受时逐档降档（-4028），
+							// 保证这一单能发出去，并把实际生效值写回订单。
+							applied, lerr := applyLeverageWithFallback(binance, ord.Symbol, lev)
+							if lerr != nil {
+								return nil, fmt.Errorf("设置合约杠杆失败 %s@%dx: %w", ord.Symbol, lev, lerr)
 							}
+							ord.Leverage = float64(applied)
 							mm := "CROSSED"
 							if ord.MarginMode == model.MarginIsolated {
 								mm = "ISOLATED"
 							}
-							if err := binance.SetMarginMode(ord.Symbol, mm); err != nil {
+							// -4046（已是该保证金模式）是幂等成功，不是失败。
+							if err := binance.SetMarginMode(ord.Symbol, mm); err != nil && !isMarginModeNoop(err) {
 								return nil, fmt.Errorf("设置保证金模式失败 %s@%s: %w", ord.Symbol, mm, err)
 							}
 						}

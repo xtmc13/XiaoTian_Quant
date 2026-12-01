@@ -246,6 +246,8 @@ func strategyUpdateHandler[T strategyBotConstraint](c *gin.Context, category str
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
 		return
 	}
+	// 保存即生效：运行中的实例按新参数重建（持仓中挂起，平仓后自动生效）。
+	go ReloadStrategyAfterUpdate(rec.ID)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
