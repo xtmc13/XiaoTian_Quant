@@ -18,6 +18,9 @@ import (
 // PairSource 由 handler 注入（返回已排序的白名单）。
 var PairSource func() ([]string, error)
 
+// PairRefresh 由 handler 注入（强制重建白名单，跳过选币器自身 TTL）。
+var PairRefresh func() ([]string, error)
+
 var (
 	selMu   sync.Mutex
 	selAt   time.Time
@@ -142,6 +145,21 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 	selNote = ""
 	selMu.Unlock()
 	return append([]string(nil), out...), "auto"
+}
+
+// Reselect 清掉本地缓存并强制选币器重建，返回新币池（页面「立即重选」用）。
+func Reselect(userID int64) SymbolPool {
+	cfg, _ := LoadConfig(userID)
+	selMu.Lock()
+	selAt, selList, selTop = time.Time{}, nil, 0
+	selMu.Unlock()
+	if PairRefresh != nil {
+		_, _ = PairRefresh()
+	}
+	scanMu.Lock()
+	scanRows, scanKey = nil, ""
+	scanMu.Unlock()
+	return SymbolPoolOf(cfg)
 }
 
 // SymbolPool 是给页面展示的币池快照。

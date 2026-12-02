@@ -38,20 +38,20 @@ type RLTrainRequest struct {
 
 // RLTrainResponse returns the RL training result.
 type RLTrainResponse struct {
-	Success         bool           `json:"success"`
-	ModelID         string         `json:"model_id"`
-	Algorithm       string         `json:"algorithm"`
-	NActions        int            `json:"n_actions"`
-	Episodes        int            `json:"episodes"`
-	FinalBalance    float64        `json:"final_balance"`
-	TotalPnL        float64        `json:"total_pnl"`
-	BestReward      float64        `json:"best_reward"`
-	AvgRewardLast10 float64        `json:"avg_reward_last_10"`
-	QTableSize      int            `json:"q_table_size,omitempty"`
-	EpisodeRewards  []float64      `json:"episode_rewards"`
-	TensorBoardURL  string         `json:"tensorboard_url,omitempty"`
-	DurationMs      int64          `json:"duration_ms"`
-	Error           string         `json:"error,omitempty"`
+	Success         bool      `json:"success"`
+	ModelID         string    `json:"model_id"`
+	Algorithm       string    `json:"algorithm"`
+	NActions        int       `json:"n_actions"`
+	Episodes        int       `json:"episodes"`
+	FinalBalance    float64   `json:"final_balance"`
+	TotalPnL        float64   `json:"total_pnl"`
+	BestReward      float64   `json:"best_reward"`
+	AvgRewardLast10 float64   `json:"avg_reward_last_10"`
+	QTableSize      int       `json:"q_table_size,omitempty"`
+	EpisodeRewards  []float64 `json:"episode_rewards"`
+	TensorBoardURL  string    `json:"tensorboard_url,omitempty"`
+	DurationMs      int64     `json:"duration_ms"`
+	Error           string    `json:"error,omitempty"`
 }
 
 // RLTrain starts reinforcement learning training.
@@ -134,15 +134,15 @@ func RLTrain(c *gin.Context) {
 	if ml.IsAdvancedAlgorithm(req.Algorithm) {
 		// Async: submit to Redis task queue for independent Python worker
 		config := map[string]any{
-			"model_id":         req.ModelID,
-			"episodes":         req.Episodes,
-			"learning_rate":    req.LearningRate,
-			"discount":         req.Discount,
-			"epsilon":          req.Epsilon,
-			"window_size":      req.WindowSize,
-			"initial_balance":  req.InitialBalance,
-			"commission":       req.Commission,
-			"use_tensorboard":  req.UseTensorBoard,
+			"model_id":           req.ModelID,
+			"episodes":           req.Episodes,
+			"learning_rate":      req.LearningRate,
+			"discount":           req.Discount,
+			"epsilon":            req.Epsilon,
+			"window_size":        req.WindowSize,
+			"initial_balance":    req.InitialBalance,
+			"commission":         req.Commission,
+			"use_tensorboard":    req.UseTensorBoard,
 			"tensorboard_run_id": req.ModelID,
 		}
 

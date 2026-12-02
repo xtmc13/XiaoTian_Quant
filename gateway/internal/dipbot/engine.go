@@ -102,6 +102,12 @@ func runTick(userID int64, cfg Config) {
 	}
 	syncEntries(userID, cfg, ad)
 	managePositions(userID, cfg, ad)
+	if ad != nil || cfg.DryRun {
+		syms, src := EffectiveSymbols(cfg)
+		if src == "auto" || src == "auto-fallback" {
+			cancelOutOfPoolEntries(userID, cfg, ad, syms)
+		}
+	}
 
 	engMu.Lock()
 	last := engLastScan[userID]
@@ -422,8 +428,13 @@ var lastPoolNote string
 // ScanOnce 对 watchlist 跑一遍指标，用于页面「现在扫到什么」展示（只读，不下单）。
 func ScanOnce(userID int64) []signal {
 	cfg, _ := LoadConfig(userID)
-	out := []signal{}
 	syms, _ := EffectiveSymbols(cfg)
+	return scanOnceWith(userID, cfg, syms)
+}
+
+// scanOnceWith 按给定币池跑指标（池由调用方决定，避免重复解析选币器）。
+func scanOnceWith(userID int64, cfg Config, syms []string) []signal {
+	out := []signal{}
 	for _, sym := range syms {
 		out = append(out, evaluate(sym, cfg))
 	}
@@ -553,11 +564,15 @@ func scan(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 		}
 	}
 	syms, src := EffectiveSymbols(cfg)
-	if src == "auto" {
+	if src == "auto" || src == "auto-fallback" {
 		note := symbolPoolSummary(cfg)
 		if note != lastPoolNote {
 			lastPoolNote = note
-			addEvent(userID, "info", "", note)
+			level := "info"
+			if src == "auto-fallback" {
+				level = "error"
+			}
+			addEvent(userID, level, "", note)
 		}
 	}
 	for _, sym := range syms {
@@ -579,6 +594,27 @@ func scan(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 		if len(openPositions(userID))+len(pendingEntries(userID)) >= cfg.MaxPositions {
 			return
 		}
+	}
+}
+
+// cancelOutOfPoolEntries 撤掉已经掉出选币池的挂单，避免池子轮动后留下一堆
+// 没人再盯的旧限价单。持仓不在此列——已有仓位永远继续按止损/止盈管理。
+func cancelOutOfPoolEntries(userID int64, cfg Config, ad *adapter.BinanceAdapter, syms []string) {
+	keep := make(map[string]bool, len(syms))
+	for _, s := range syms {
+		keep[s] = true
+	}
+	for _, e := range pendingEntries(userID) {
+		if keep[e.Symbol] {
+			continue
+		}
+		if ad != nil && e.OrderID != "" {
+			if _, err := ad.CancelOrder(e.Symbol, e.OrderID); err != nil {
+				addEvent(userID, "error", e.Symbol, "出池撤单失败: "+err.Error())
+			}
+		}
+		updateEntryStatus(e.ID, "cancelled", "")
+		addEvent(userID, "info", e.Symbol, "已掉出选币池，撤单")
 	}
 }
 

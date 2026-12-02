@@ -203,9 +203,9 @@ func OAuthGitHubCallback(c *gin.Context) {
 	defer userResp.Body.Close()
 
 	var userInfo struct {
-		Login    string `json:"login"`
-		Name     string `json:"name"`
-		Email    string `json:"email"`
+		Login     string `json:"login"`
+		Name      string `json:"name"`
+		Email     string `json:"email"`
 		AvatarURL string `json:"avatar_url"`
 	}
 	userBody, _ := io.ReadAll(userResp.Body)
@@ -220,17 +220,25 @@ func OAuthGitHubCallback(c *gin.Context) {
 		emailResp, _ := http.DefaultClient.Do(emailReq)
 		if emailResp != nil {
 			defer emailResp.Body.Close()
-			var emails []struct{ Email string `json:"email"`; Primary bool `json:"primary"` }
+			var emails []struct {
+				Email   string `json:"email"`
+				Primary bool   `json:"primary"`
+			}
 			emailBody, _ := io.ReadAll(emailResp.Body)
 			json.Unmarshal(emailBody, &emails)
 			for _, e := range emails {
-				if e.Primary { email = e.Email; break }
+				if e.Primary {
+					email = e.Email
+					break
+				}
 			}
 		}
 	}
 
 	name := userInfo.Name
-	if name == "" { name = userInfo.Login }
+	if name == "" {
+		name = userInfo.Login
+	}
 
 	autoAuthUser(c, email, name, "github")
 	c.Redirect(http.StatusTemporaryRedirect, redirectURI)

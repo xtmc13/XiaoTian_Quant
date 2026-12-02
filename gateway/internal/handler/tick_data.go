@@ -139,13 +139,13 @@ func GetTickInfo(c *gin.Context) {
 
 // tickBacktestJob tracks a running tick backtest job.
 type tickBacktestJob struct {
-	ID        string                    `json:"id"`
-	UserID    int64                     `json:"user_id"`
-	Status    string                    `json:"status"`
+	ID        string                       `json:"id"`
+	UserID    int64                        `json:"user_id"`
+	Status    string                       `json:"status"`
 	Result    *backtest.TickBacktestResult `json:"result,omitempty"`
-	Error     string                    `json:"error,omitempty"`
-	StartedAt int64                     `json:"started_at"`
-	EndedAt   int64                     `json:"ended_at,omitempty"`
+	Error     string                       `json:"error,omitempty"`
+	StartedAt int64                        `json:"started_at"`
+	EndedAt   int64                        `json:"ended_at,omitempty"`
 }
 
 var (

@@ -355,7 +355,6 @@ func GenericWebhook(c *gin.Context) {
 	}
 	log.Printf("[webhook] generic: %s %s %s qty=%.4f → OMS %s (%s)", side, orderType, symbol, quantity, ord.ID, ord.Status)
 
-
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "order": normalizeOrder(omsOrderStoreMap(ord, "webhook"))})
 }
 

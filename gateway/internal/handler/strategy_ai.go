@@ -320,9 +320,9 @@ func buildAdjustParamsResult(response string, currentParams map[string]any) gin.
 	fixed, remaining := validateParams(coerced)
 
 	debug := gin.H{
-		"title":             "AI 参数优化完成",
-		"returned_text":     parsed.Explanation,
-		"fixed_messages":    fixed,
+		"title":              "AI 参数优化完成",
+		"returned_text":      parsed.Explanation,
+		"fixed_messages":     fixed,
 		"remaining_messages": remaining,
 	}
 
@@ -367,7 +367,7 @@ func buildGenerateCodeResult(response string, originalCode string) gin.H {
 
 // paramDef defines the expected type and constraints for a parameter.
 type paramDef struct {
-	Type    string  // "integer", "number", "boolean", "select", "string"
+	Type    string // "integer", "number", "boolean", "select", "string"
 	Min     float64
 	Max     float64
 	Options []string

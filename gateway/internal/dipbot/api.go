@@ -2,6 +2,9 @@ package dipbot
 
 import (
 	"fmt"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/xiaotian-quant/gateway/internal/adapter"
 	"github.com/xiaotian-quant/gateway/internal/store"
@@ -123,8 +126,26 @@ type SignalRow struct {
 	Skip     string   `json:"skip"`
 }
 
+// 扫描表缓存：前端 15s 轮询，行情缓存 30s，没缓存的话隔一次就要打 8 次 K 线请求。
+var (
+	scanMu   sync.Mutex
+	scanKey  string
+	scanAt   time.Time
+	scanRows []SignalRow
+)
+
 func ScanTable(userID int64) []SignalRow {
-	rows := ScanOnce(userID)
+	cfg, _ := LoadConfig(userID)
+	syms, src := EffectiveSymbols(cfg)
+	key := fmt.Sprintf("%d|%s|%s|%v", userID, src, strings.Join(syms, ","), cfg.TrendEntries)
+	scanMu.Lock()
+	if scanRows != nil && key == scanKey && time.Since(scanAt) < 20*time.Second {
+		out := scanRows
+		scanMu.Unlock()
+		return out
+	}
+	scanMu.Unlock()
+	rows := scanOnceWith(userID, cfg, syms)
 	if rows == nil {
 		return []SignalRow{}
 	}
@@ -140,6 +161,9 @@ func ScanTable(userID int64) []SignalRow {
 			Eligible: s.Eligible, Skip: s.Skip,
 		})
 	}
+	scanMu.Lock()
+	scanKey, scanAt, scanRows = key, time.Now(), out
+	scanMu.Unlock()
 	return out
 }
 

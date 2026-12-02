@@ -85,7 +85,7 @@ func StartRLWorker(c *gin.Context) {
 		"--timeframe", req.Timeframe,
 	)
 	cmd.Dir = filepath.Dir(getExePath())
-	
+
 	// 跨平台处理
 	if runtime.GOOS == "windows" {
 		// Windows 特有的属性设置，在其他平台不可用
@@ -95,7 +95,7 @@ func StartRLWorker(c *gin.Context) {
 	} else {
 		cmd.SysProcAttr = nil
 	}
-	
+
 	if err := cmd.Start(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,

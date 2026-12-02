@@ -40,7 +40,7 @@ func AgentMemoryCreate(c *gin.Context) {
 		Kind:       req.Kind,
 		Content:    req.Content,
 		Importance: req.Importance,
-		Origin:     "manual", // 面板手动添加
+		Origin:     "manual",                                                       // 面板手动添加
 		ProfileID:  agentprofiles.NewRepo().ActiveProfileID(int64(aiBotUserID(c))), // 写入当前激活档案
 	}
 	if err := agentmemory.NewRepo().Create(m); err != nil {

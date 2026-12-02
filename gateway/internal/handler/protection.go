@@ -120,9 +120,9 @@ func ResetProtection(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"status":  "reset",
-		"scope":   scope,
-		"symbol":  symbol,
+		"status": "reset",
+		"scope":  scope,
+		"symbol": symbol,
 	})
 }
 

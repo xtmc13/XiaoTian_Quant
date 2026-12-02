@@ -74,7 +74,7 @@ func rsi(bars []model.Bar, period int) float64 {
 	if avgLoss == 0 {
 		return 100
 	}
-	return 100.0 - (100.0 / (1.0+avgGain/avgLoss))
+	return 100.0 - (100.0 / (1.0 + avgGain/avgLoss))
 }
 
 func atr(bars []model.Bar, period int) float64 {

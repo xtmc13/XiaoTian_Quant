@@ -102,9 +102,9 @@ func ContractOrderTest(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "交易所预校验通过（未下单、未占资金）",
-		"request": gin.H{"symbol": symbol, "side": side, "type": orderType, "qty": req.Qty, "price": req.Price, "position_side": posSide},
+		"success":  true,
+		"message":  "交易所预校验通过（未下单、未占资金）",
+		"request":  gin.H{"symbol": symbol, "side": side, "type": orderType, "qty": req.Qty, "price": req.Price, "position_side": posSide},
 		"exchange": res,
 	})
 }

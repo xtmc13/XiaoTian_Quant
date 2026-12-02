@@ -143,13 +143,13 @@ func isFuturesMarketType(marketType string) bool {
 // contractBacktestStrategyTypes 是回测页归入合约（swap）口径的内置策略类型，
 // 与前端 CONTRACT_CRA_STRATEGIES 集合保持一致；仅在请求未显式传 market_type 时兜底使用。
 var contractBacktestStrategyTypes = map[string]bool{
-	"trend_long":       true,
-	"trend_short":      true,
-	"counter_stable":   true,
-	"head_tail_arb":    true,
-	"dual_burn":        true,
-	"global_burn":      true,
-	"macd_death_short": true,
+	"trend_long":        true,
+	"trend_short":       true,
+	"counter_stable":    true,
+	"head_tail_arb":     true,
+	"dual_burn":         true,
+	"global_burn":       true,
+	"macd_death_short":  true,
 	"ema_counter_trend": true,
 }
 

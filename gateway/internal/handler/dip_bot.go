@@ -132,6 +132,16 @@ func DipBotScan(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"scan": dipbot.ScanTable(uid)}})
 }
 
+// DipBotReselect POST /api/dip-bot/reselect
+// 强制选币器重建 + 清本地缓存，立即返回新币池。
+func DipBotReselect(c *gin.Context) {
+	uid, ok := dipBotUID(c)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"symbol_pool": dipbot.Reselect(uid)}})
+}
+
 // DipBotPerception GET /api/dip-bot/perception
 // 本地多周期感知快照：15m/1h/4h 结构、关键位、量能、BTC 联动与结论。
 func DipBotPerception(c *gin.Context) {

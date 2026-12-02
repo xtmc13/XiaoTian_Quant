@@ -122,6 +122,12 @@ func init() {
 	// （对齐 freqtrade 默认 VolumePairList 行为）。用户保存配置后会整体重建 manager。
 	applyDefaultPairlistConfig()
 	// 现货抄底机器人直接吃这份名单（每次读全局 manager，配置重建后自动跟随）
+	dipbot.PairRefresh = func() ([]string, error) {
+		if PairlistManager == nil {
+			return nil, nil
+		}
+		return PairlistManager.Refresh("binance", "USDT")
+	}
 	dipbot.PairSource = func() ([]string, error) {
 		if PairlistManager == nil {
 			return nil, nil

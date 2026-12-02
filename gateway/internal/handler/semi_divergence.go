@@ -52,11 +52,11 @@ var (
 const semiCacheTTL = 45 * time.Second
 
 type semiBar struct {
-	T    int64
-	O    float64
-	H    float64
-	L    float64
-	C    float64
+	T int64
+	O float64
+	H float64
+	L float64
+	C float64
 }
 
 type semiPeak struct {
@@ -101,16 +101,16 @@ type semiScanItem struct {
 }
 
 type semiBacktestRow struct {
-	Symbol  string  `json:"symbol"`
-	Interval string `json:"interval"`
-	Filter  string  `json:"filter"`
-	Peaks   int     `json:"peaks"`
-	Signals int     `json:"signals"`
-	WinRate float64 `json:"win_rate"`
-	PF10    float64 `json:"pf10"`
-	PF4     float64 `json:"pf4"`
-	Mean10  float64 `json:"mean10"`
-	Days    float64 `json:"days"`
+	Symbol   string  `json:"symbol"`
+	Interval string  `json:"interval"`
+	Filter   string  `json:"filter"`
+	Peaks    int     `json:"peaks"`
+	Signals  int     `json:"signals"`
+	WinRate  float64 `json:"win_rate"`
+	PF10     float64 `json:"pf10"`
+	PF4      float64 `json:"pf4"`
+	Mean10   float64 `json:"mean10"`
+	Days     float64 `json:"days"`
 }
 
 // semiBacktestRows 与 scripts/research/semi_backtest.py + semi_filter.py 的实际输出一致
@@ -189,8 +189,8 @@ func SemiDivergenceScan(c *gin.Context) {
 			"ratio":   semiRatioMin,
 			"trigger": semiTrigWindow,
 		},
-		"backtest": semiBacktestRows,
-		"items":    items,
+		"backtest":   semiBacktestRows,
+		"items":      items,
 		"scanned_at": time.Now().UnixMilli(),
 	})
 }

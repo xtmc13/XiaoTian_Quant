@@ -22,14 +22,14 @@ import (
 // 凭证只经 credential vault 注入适配器；报告与错误摘要均已脱敏。
 
 type exchangeHealthJob struct {
-	ID         string                                      `json:"id"`
-	UserID     int64                                       `json:"user_id"`
-	Exchanges  []string                                    `json:"exchanges"`
-	Status     string                                      `json:"status"` // running / completed / failed
-	Results    map[string]*adapter.ExchangeHealthReport    `json:"results"`
-	Error      string                                      `json:"error,omitempty"`
-	CreatedAt  int64                                       `json:"created_at"`
-	FinishedAt int64                                       `json:"finished_at,omitempty"`
+	ID         string                                   `json:"id"`
+	UserID     int64                                    `json:"user_id"`
+	Exchanges  []string                                 `json:"exchanges"`
+	Status     string                                   `json:"status"` // running / completed / failed
+	Results    map[string]*adapter.ExchangeHealthReport `json:"results"`
+	Error      string                                   `json:"error,omitempty"`
+	CreatedAt  int64                                    `json:"created_at"`
+	FinishedAt int64                                    `json:"finished_at,omitempty"`
 }
 
 var (

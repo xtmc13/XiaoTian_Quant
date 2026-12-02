@@ -483,6 +483,28 @@ export function BotsDip() {
                       当前币池 {data?.symbol_pool?.source === 'auto' ? '自动' : data?.symbol_pool?.source === 'auto-fallback' ? '已回退手写' : '手写'}：
                       {(data?.symbol_pool?.symbols ?? cfg.symbols ?? []).map((x) => x.replace('USDT', '')).join(' / ') || '—'}
                     </span>
+                    <button
+                      type="button"
+                      disabled={busy === 'reselect'}
+                      onClick={async () => {
+                        setBusy('reselect')
+                        try {
+                          await api.post('/dip-bot/reselect')
+                          await load()
+                          await loadPerc()
+                        } catch (e) {
+                          setErr(e instanceof Error ? e.message : String(e))
+                        } finally {
+                          setBusy('')
+                        }
+                      }}
+                      className="ml-1 px-2 py-0.5 rounded border border-quant-border text-quant-gold hover:border-quant-gold/60 disabled:opacity-40"
+                    >
+                      {busy === 'reselect' ? '选币中…' : '立即重选'}
+                    </button>
+                    {data?.symbol_pool?.note && (
+                      <span className="text-red-400">{data.symbol_pool.note}</span>
+                    )}
                   </div>
                 )}
                 <textarea

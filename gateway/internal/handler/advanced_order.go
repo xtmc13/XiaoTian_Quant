@@ -58,9 +58,9 @@ func PlaceOCO(c *gin.Context) {
 		Symbol     string  `json:"symbol"`
 		Side       string  `json:"side"`
 		Quantity   float64 `json:"quantity"`
-		LimitPrice float64 `json:"limit_price"`  // take-profit
-		StopPrice  float64 `json:"stop_price"`   // stop trigger
-		StopLimit  float64 `json:"stop_limit"`   // optional stop limit
+		LimitPrice float64 `json:"limit_price"` // take-profit
+		StopPrice  float64 `json:"stop_price"`  // stop trigger
+		StopLimit  float64 `json:"stop_limit"`  // optional stop limit
 		ParentID   string  `json:"parent_id,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -313,12 +313,12 @@ func ListIceberg(c *gin.Context) {
 // CalculateBracket computes TP/SL prices and position size.
 func CalculateBracket(c *gin.Context) {
 	var body struct {
-		EntryPrice      float64 `json:"entry_price"`
-		Side            string  `json:"side"`
-		StopLossPct     float64 `json:"stop_loss_pct"`
-		TakeProfitPct   float64 `json:"take_profit_pct"`
-		Balance         float64 `json:"balance"`
-		RiskPct         float64 `json:"risk_pct"`
+		EntryPrice    float64 `json:"entry_price"`
+		Side          string  `json:"side"`
+		StopLossPct   float64 `json:"stop_loss_pct"`
+		TakeProfitPct float64 `json:"take_profit_pct"`
+		Balance       float64 `json:"balance"`
+		RiskPct       float64 `json:"risk_pct"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -335,12 +335,12 @@ func CalculateBracket(c *gin.Context) {
 	qty := order.CalculatePositionSize(body.Balance, body.RiskPct, body.EntryPrice, sl)
 
 	c.JSON(http.StatusOK, gin.H{
-		"entry_price":     body.EntryPrice,
-		"take_profit":     tp,
-		"stop_loss":       sl,
-		"position_size":   qty,
-		"risk_amount":     body.Balance * body.RiskPct,
-		"reward_amount":   qty * math.Abs(tp-body.EntryPrice),
-		"risk_reward":     body.TakeProfitPct / body.StopLossPct,
+		"entry_price":   body.EntryPrice,
+		"take_profit":   tp,
+		"stop_loss":     sl,
+		"position_size": qty,
+		"risk_amount":   body.Balance * body.RiskPct,
+		"reward_amount": qty * math.Abs(tp-body.EntryPrice),
+		"risk_reward":   body.TakeProfitPct / body.StopLossPct,
 	})
 }

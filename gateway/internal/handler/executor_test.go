@@ -266,7 +266,7 @@ func TestLadderTrailingPath(t *testing.T) {
 		t.Fatalf("trailing must be active after tp1: %+v", reload)
 	}
 
-	TickExecutorTPSL("TESTUSDT", 130) // 内存峰值更新到 130（未触发动作不落库，属预期）
+	TickExecutorTPSL("TESTUSDT", 130)   // 内存峰值更新到 130（未触发动作不落库，属预期）
 	TickExecutorTPSL("TESTUSDT", 123.4) // 回撤 (130-123.4)/130=5.08% ≥ 5% → trailing 全平
 	reload, _ = repo.GetByID(e.ID)
 	if reload.Status != "closed" || reload.CloseReason != "trailing" {

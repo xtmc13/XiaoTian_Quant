@@ -180,8 +180,8 @@ func ComponentHealth(c *gin.Context) {
 			})
 		} else if m, ok := status.(map[string]any); ok {
 			result = append(result, map[string]any{
-				"name":   name,
-				"status": "healthy",
+				"name":    name,
+				"status":  "healthy",
 				"message": fmt.Sprintf("%v", m),
 			})
 		}

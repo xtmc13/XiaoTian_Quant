@@ -146,11 +146,11 @@ func PortfolioSummary(c *gin.Context) {
 				}
 			}
 			exchanges = append(exchanges, gin.H{
-				"name":      name,
+				"name":       name,
 				"configured": hasCreds,
-				"connected": connected,
-				"enabled":   ex["enabled"],
-				"balance":   exchangeBalance,
+				"connected":  connected,
+				"enabled":    ex["enabled"],
+				"balance":    exchangeBalance,
 			})
 		}
 	}
@@ -162,26 +162,26 @@ func PortfolioSummary(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"total_equity":             mgr.TotalEquity(),
-		"paper_equity":             mgr.PaperEquity(),
-		"total_pnl":                mgr.TotalPnL(),
-		"paper_pnl":                mgr.PaperPnL(),
-		"available_balance":        mgr.AvailableBalance(),
-		"margin_used":              mgr.MarginUsed(),
-		"drawdown_pct":             mgr.Drawdown(),
-		"net_exposure_pct":         mgr.NetExposure(),
-		"position_count":           mgr.LivePositionCount(),
-		"exchanges":                exchanges,
-		"spot_balance":             mgr.SpotBalance(),
-		"futures_balance":          mgr.FuturesBalance(),
-		"futures_unrealized_pnl":   mgr.FuturesPnL(),
-		"futures_wallet_balance":   mgr.FuturesWalletBalance(),
-		"funding_balance":          mgr.FundingBalance(),
-		"earn_balance":             mgr.EarnBalance(),
-		"other_exchanges":          mgr.OtherExchangeTotals(),
-		"usd_cny_rate":             GetUsdCnyRate(),
-		"conversion_rate":          rate,
-		"preferred_currency":       preferredCurrency,
+		"total_equity":           mgr.TotalEquity(),
+		"paper_equity":           mgr.PaperEquity(),
+		"total_pnl":              mgr.TotalPnL(),
+		"paper_pnl":              mgr.PaperPnL(),
+		"available_balance":      mgr.AvailableBalance(),
+		"margin_used":            mgr.MarginUsed(),
+		"drawdown_pct":           mgr.Drawdown(),
+		"net_exposure_pct":       mgr.NetExposure(),
+		"position_count":         mgr.LivePositionCount(),
+		"exchanges":              exchanges,
+		"spot_balance":           mgr.SpotBalance(),
+		"futures_balance":        mgr.FuturesBalance(),
+		"futures_unrealized_pnl": mgr.FuturesPnL(),
+		"futures_wallet_balance": mgr.FuturesWalletBalance(),
+		"funding_balance":        mgr.FundingBalance(),
+		"earn_balance":           mgr.EarnBalance(),
+		"other_exchanges":        mgr.OtherExchangeTotals(),
+		"usd_cny_rate":           GetUsdCnyRate(),
+		"conversion_rate":        rate,
+		"preferred_currency":     preferredCurrency,
 	})
 }
 
