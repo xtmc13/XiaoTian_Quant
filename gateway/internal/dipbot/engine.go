@@ -327,8 +327,19 @@ func managePositions(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 			trailStart = p.AvgPrice * (1 + cfg.TrailStartPct/100)
 			trailCb = p.AvgPrice * cfg.TrailCallbackPct / 100
 		}
+		// 技术位：压力位止盈、跌破支撑位止损。只在结构位确有空间时生效，
+		// 否则（位已穿/离得太近）回落到 ATR 口径，避免一个坏位把单子乱平。
+		var sup, res float64
+		if cfg.StructureExits {
+			sup, res = StructureLevels(p.Symbol)
+		}
+		resValid := res > p.AvgPrice*1.005 && price >= res*0.998
+		supValid := sup > 0 && sup < p.AvgPrice*0.999 && price <= sup*1.002
+
 		reason := ""
 		switch {
+		case supValid:
+			reason = "support_break"
 		case price <= stopPrice:
 			reason = "stop_loss"
 		case !p.TP1Done && price >= tp1Price:
@@ -342,6 +353,8 @@ func managePositions(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 				}
 			}
 			continue
+		case resValid:
+			reason = "resistance_tp"
 		case p.HighWater >= trailStart && trailCb > 0 && price <= p.HighWater-trailCb:
 			reason = "trail_stop"
 		case price >= tp2Price:

@@ -32,6 +32,7 @@ interface DipConfig {
   require_above_ema: boolean
   fee_pct: number
   use_atr: boolean
+  structure_exits?: boolean
   ladder_atr: number[]
   stop_atr: number
   tp1_atr: number
@@ -609,6 +610,15 @@ export function BotsDip() {
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <label className="flex items-center gap-2 text-xs text-quant-gold col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={cfg.structure_exits ?? true}
+                    onChange={(e) => patch({ structure_exits: e.target.checked })}
+                    className="rounded"
+                  />
+                  止盈止损参考压力/支撑位（触压力清仓、跌破支撑止损，无有效结构位时回落到 ATR）
+                </label>
                 <NumField label="止损 = 均价 − k×ATR" value={cfg.stop_atr} onChange={(v) => patch({ stop_atr: v })} step={0.1} disabled={!cfg.use_atr} />
                 <NumField label="第一止盈 = +k×ATR" value={cfg.tp1_atr} onChange={(v) => patch({ tp1_atr: v })} step={0.1} disabled={!cfg.use_atr} />
                 <NumField label="第二止盈 = +k×ATR" value={cfg.tp2_atr} onChange={(v) => patch({ tp2_atr: v })} step={0.1} disabled={!cfg.use_atr} />

@@ -65,6 +65,9 @@ type Config struct {
 	AutoMaxZeroVol  float64  `json:"auto_max_zero_vol"`   // 7 天内零成交K线占比上限，超了视为代币化股票/僵尸币
 	AutoExclude     []string `json:"auto_exclude"`        // 永久排除的基础币（代币化股票等）
 
+	// 技术位出场：压力位止盈、跌破支撑位止损，比 ATR 更贴近真实结构。
+	StructureExits bool `json:"structure_exits"`
+
 	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
 }
 
@@ -114,6 +117,7 @@ func DefaultConfig() Config {
 		AutoMinRangePct:  1.5,
 		AutoMinDepth:     10000,
 		AutoMaxZeroVol:   0.25,
+		StructureExits:   true,
 		AutoExclude:      []string{"NVDAB", "GOOGLB", "SOXSB", "CBRSB", "FLNCB", "AAPLB", "MSFTB", "TSLAB", "AMZNB", "METAB", "NFLXB", "SPYB", "SKHYB", "ANTB", "SOXLB", "SNDKB", "SPCXB", "CRCLB", "MSTRB", "KORUB", "XAUT", "PAXG", "USDC", "FDUSD", "TUSD", "DAI", "USD1", "RLUSD", "USDE", "BUSD", "EUR"},
 		FeePct:           0.001,
 	}

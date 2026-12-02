@@ -133,6 +133,9 @@ func LoadConfig(userID int64) (Config, error) {
 			cfg.AutoMinDepth, cfg.AutoMaxZeroVol = d.AutoMinDepth, d.AutoMaxZeroVol
 			cfg.AutoExclude = d.AutoExclude
 		}
+		if _, ok := probe["structure_exits"]; !ok {
+			cfg.StructureExits = DefaultConfig().StructureExits
+		}
 		if _, ok := probe["trend_entries"]; !ok {
 			d := DefaultConfig()
 			cfg.TrendEntries, cfg.EmaFast, cfg.EmaSlow = d.TrendEntries, d.EmaFast, d.EmaSlow

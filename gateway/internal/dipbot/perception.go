@@ -287,6 +287,58 @@ func Perceive(symbol string, cfg Config, btcBars []map[string]any) Perception {
 	return p
 }
 
+// ── 结构位（止盈/止损用）：4h 最近 24 根高低点 + 1h 近端低点，60s 缓存 ──
+type lvlEntry struct {
+	at       time.Time
+	sup, res float64
+}
+
+var (
+	lvlMu    sync.Mutex
+	lvlCache = map[string]lvlEntry{}
+)
+
+// StructureLevels 返回「最近端」的支撑/压力，供持仓管理按位止盈止损。
+// 关键在"近端"：4h 的 24 根高低点是 4 天的极值，价格早跑出老远，
+// 拿来当止盈位基本永远打不到、当止损位又太远。所以先在 1h/4h 里各取一个候选，
+// 再挑离现价最近的那个，并且只接受 15% 以内的距离。
+func StructureLevels(symbol string) (support, resistance float64) {
+	lvlMu.Lock()
+	if e, ok := lvlCache[symbol]; ok && time.Since(e.at) < 60*time.Second {
+		lvlMu.Unlock()
+		return e.sup, e.res
+	}
+	lvlMu.Unlock()
+
+	b1h, _ := market().FetchKlines(symbol, "1h", 300)
+	b4h, _ := market().FetchKlines(symbol, "4h", 300)
+	if len(b1h) == 0 {
+		return 0, 0
+	}
+	price := toF(b1h[len(b1h)-1]["close"])
+	if price <= 0 {
+		return 0, 0
+	}
+	t1, t4 := tfView("1h", b1h), tfView("4h", b4h)
+
+	res := 0.0
+	for _, v := range []float64{t1.SwingHigh, t4.SwingHigh} {
+		if v > price*1.002 && v < price*1.15 && (res == 0 || v < res) {
+			res = v // 取最近的、且不超过 +15% 的压力
+		}
+	}
+	sup := 0.0
+	for _, v := range []float64{t1.SwingLow, t4.SwingLow} {
+		if v > 0 && v < price*0.998 && v > price*0.85 && v > sup {
+			sup = v // 取最近的、且不超过 -15% 的支撑
+		}
+	}
+	lvlMu.Lock()
+	lvlCache[symbol] = lvlEntry{at: time.Now(), sup: sup, res: res}
+	lvlMu.Unlock()
+	return sup, res
+}
+
 // ── 缓存：同一用户 60s 内复用，避免每次刷新打 30+ 次行情 ──
 var (
 	percMu    sync.Mutex
