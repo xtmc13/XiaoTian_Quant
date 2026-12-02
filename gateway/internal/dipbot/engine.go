@@ -184,18 +184,28 @@ func syncEntries(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 			continue
 		}
 		if e.DryRun || ad == nil {
-			// 模拟：1m 最低价触及挂单价即按 maker 成交
-			kl, err := market().FetchKlines(e.Symbol, "1m", 5)
+			// 模拟成交：只看「挂单之后」产生的 1m K 线，避免把下单前的低点
+			// 当成成交（否则刚挂上就显示成交，成交价还是历史价）。
+			kl, err := market().FetchKlines(e.Symbol, "1m", 120)
 			if err != nil {
 				continue
 			}
+			cut := e.CreatedAt.UnixMilli() - 60_000 // 容忍 1 根
 			low := math.MaxFloat64
+			seen := false
 			for _, b := range kl {
+				if int64(toF(b["time"])) < cut {
+					continue
+				}
+				seen = true
 				if l := toF(b["low"]); l > 0 && l < low {
 					low = l
 				}
 			}
-			if low <= e.Price {
+			cur := lastPrice(e.Symbol)
+			// 兜底：价格已经穿过挂单价但某轮 tick 被重启/限流漏掉，按挂单价补成交，
+			// 而不是干等 TTL 到期变成「超时撤单」。
+			if (seen && low <= e.Price) || (cur > 0 && cur <= e.Price) {
 				updateEntryStatus(e.ID, "filled", "")
 				applyFill(userID, cfg, e.Symbol, e.Price, e.Qty, e.Price*e.Qty*cfg.FeePct)
 				addEvent(userID, "trade", e.Symbol, fmt.Sprintf("[模拟] 阶梯买入成交 @%.6g 数量 %.6g", e.Price, e.Qty))
