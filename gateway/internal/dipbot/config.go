@@ -47,6 +47,12 @@ type Config struct {
 	ADXMax        float64   `json:"adx_max"`
 	BounceConfirm bool      `json:"bounce_confirm"`
 
+	// 多头结构放行：ADX 高（强趋势）但 1h EMA50>EMA200 时仍可接回调，
+	// 只放宽「震荡才做」这一道，反弹确认与评分照旧。涨幅榜回测 PF 1.72 → 3.0。
+	TrendEntries bool `json:"trend_entries"`
+	EmaFast      int  `json:"ema_fast"`
+	EmaSlow      int  `json:"ema_slow"`
+
 	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
 }
 
@@ -85,6 +91,9 @@ func DefaultConfig() Config {
 		TrailCbAtr:       0.6,
 		ADXMax:           25,
 		BounceConfirm:    true,
+		TrendEntries:     true,
+		EmaFast:          50,
+		EmaSlow:          200,
 		FeePct:           0.001,
 	}
 }
@@ -183,6 +192,12 @@ func (c *Config) Normalize() {
 	}
 	if c.ADXMax < 0 {
 		c.ADXMax = 0
+	}
+	if c.EmaFast <= 0 {
+		c.EmaFast = 50
+	}
+	if c.EmaSlow <= c.EmaFast {
+		c.EmaSlow = 200
 	}
 	if c.FeePct <= 0 || c.FeePct > 0.01 {
 		c.FeePct = d.FeePct

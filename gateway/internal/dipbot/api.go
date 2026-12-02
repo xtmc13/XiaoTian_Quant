@@ -115,6 +115,8 @@ type SignalRow struct {
 	RSI      float64  `json:"rsi"`
 	DD       float64  `json:"dd"`
 	VolMult  float64  `json:"vol_mult"`
+	Adx      float64  `json:"adx"`
+	Uptrend  bool     `json:"uptrend"`
 	Score    int      `json:"score"`
 	Reasons  []string `json:"reasons"`
 	Eligible bool     `json:"eligible"`
@@ -134,7 +136,7 @@ func ScanTable(userID int64) []SignalRow {
 		}
 		out = append(out, SignalRow{
 			Symbol: s.Symbol, Price: s.Price, RSI: s.RSI, DD: s.DD,
-			VolMult: s.VolMult, Score: s.Score, Reasons: reasons,
+			VolMult: s.VolMult, Adx: s.Adx, Uptrend: s.Uptrend, Score: s.Score, Reasons: reasons,
 			Eligible: s.Eligible, Skip: s.Skip,
 		})
 	}

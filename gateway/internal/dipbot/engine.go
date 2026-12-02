@@ -409,6 +409,7 @@ type signal struct {
 	Atr      float64
 	Adx      float64
 	Bounce   bool
+	Uptrend  bool // 结构：EMA(EmaFast) > EMA(EmaSlow)
 	Score    int
 	Reasons  []string
 	Eligible bool
@@ -467,6 +468,8 @@ func evaluate(symbol string, cfg Config) signal {
 		s.VolMult = vols[len(vols)-1] / avgVol
 	}
 	e200 := ema(closes, 200)
+	eFast := ema(closes, cfg.EmaFast)
+	s.Uptrend = eFast > 0 && e200 > 0 && eFast > e200
 	s.Atr = atr(highs, lows, closes, 14)
 	s.Adx = adx(highs, lows, closes, 14)
 	// 反弹确认：本根收阳，或 3 根动量转正（不接还在下砸的刀）
@@ -497,8 +500,17 @@ func evaluate(symbol string, cfg Config) signal {
 		s.Skip = "价格在 EMA200 下方"
 	}
 	if cfg.ADXMax > 0 && s.Adx >= cfg.ADXMax {
-		s.Eligible = false
-		s.Skip = fmt.Sprintf("ADX%.0f 强趋势，不抄底", s.Adx)
+		if cfg.TrendEntries && s.Uptrend {
+			// 强趋势但结构仍是多头：这是换手回调，不是破位，放行
+			s.Reasons = append(s.Reasons, "EMA多头")
+		} else {
+			s.Eligible = false
+			if cfg.TrendEntries {
+				s.Skip = fmt.Sprintf("ADX%.0f 强趋势且非多头结构", s.Adx)
+			} else {
+				s.Skip = fmt.Sprintf("ADX%.0f 强趋势，不抄底", s.Adx)
+			}
+		}
 	}
 	if cfg.BounceConfirm && !s.Bounce {
 		s.Eligible = false

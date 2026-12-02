@@ -272,6 +272,8 @@ func Perceive(symbol string, cfg Config, btcBars []map[string]any) Perception {
 		p.Verdict = "禁止"
 	case p.Regime == "震荡" && t15.RSI <= 35 && p.SupportDist < 3:
 		p.Verdict = "可候选"
+	case p.Regime == "趋势" && cfg.TrendEntries && t15.RSI <= 40:
+		p.Verdict = "可候选"
 	case p.Regime == "趋势" && t15.Trend == "震荡" && t15.RSI <= 40:
 		p.Verdict = "可候选"
 	default:

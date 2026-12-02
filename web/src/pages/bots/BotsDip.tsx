@@ -40,6 +40,9 @@ interface DipConfig {
   trail_cb_atr: number
   adx_max: number
   bounce_confirm: boolean
+  trend_entries: boolean
+  ema_fast: number
+  ema_slow: number
 }
 
 interface DipPosition {
@@ -79,6 +82,8 @@ interface DipSignal {
   rsi: number
   dd: number
   vol_mult: number
+  adx?: number
+  uptrend?: boolean
   score: number
   reasons: string[]
   eligible: boolean
@@ -425,6 +430,15 @@ export function BotsDip() {
                   />
                   要求反弹确认（不接飞刀）
                 </label>
+                <label className="flex items-center gap-2 text-xs text-quant-gold">
+                  <input
+                    type="checkbox"
+                    checked={cfg.trend_entries}
+                    onChange={(e) => patch({ trend_entries: e.target.checked })}
+                    className="rounded"
+                  />
+                  多头结构也接（EMA{cfg.ema_fast} 在 EMA{cfg.ema_slow} 上方，强趋势不挡）
+                </label>
               </div>
 
               <div>
@@ -506,7 +520,9 @@ export function BotsDip() {
                 </div>
                 <NumField label="移动止盈启动 ×ATR" value={cfg.trail_start_atr} onChange={(v) => patch({ trail_start_atr: v })} step={0.1} disabled={!cfg.use_atr} />
                 <NumField label="移动止盈回撤 ×ATR" value={cfg.trail_cb_atr} onChange={(v) => patch({ trail_cb_atr: v })} step={0.1} disabled={!cfg.use_atr} />
-                <NumField label="ADX 上限（0=关）" value={cfg.adx_max} onChange={(v) => patch({ adx_max: v })} min={0} max={60} hint="高于它视为强趋势，暂停抄底" />
+                <NumField label="ADX 上限（0=关）" value={cfg.adx_max} onChange={(v) => patch({ adx_max: v })} min={0} max={60} hint="高于它即强趋势；开了「多头结构也接」时，EMA 多头仍放行" />
+                <NumField label="结构快线 EMA" value={cfg.ema_fast} onChange={(v) => patch({ ema_fast: v })} min={10} max={100} disabled={!cfg.trend_entries} />
+                <NumField label="结构慢线 EMA" value={cfg.ema_slow} onChange={(v) => patch({ ema_slow: v })} min={100} max={300} disabled={!cfg.trend_entries} />
               </div>
 
               <div className="text-[10px] uppercase tracking-wide text-muted-foreground pt-1">抄底触发（评分制）</div>
@@ -710,6 +726,7 @@ export function BotsDip() {
                   <th className="text-right">24根回撤</th>
                   <th className="text-right">RSI(14)</th>
                   <th className="text-right">量比</th>
+                  <th className="text-center">结构</th>
                   <th className="text-right">评分</th>
                   <th className="text-left pl-4">触发原因</th>
                   <th className="text-left pl-4">状态</th>
@@ -724,6 +741,9 @@ export function BotsDip() {
                     <td className={cn('text-right', s.rsi <= (cfg?.rsi_max ?? 30) ? 'text-emerald-400' : '')}>{s.rsi.toFixed(0)}</td>
                     <td className={cn('text-right', s.vol_mult >= (cfg?.vol_mult ?? 2) ? 'text-emerald-400' : '')}>
                       {s.vol_mult.toFixed(2)}x
+                    </td>
+                    <td className={cn('text-center', s.uptrend ? 'text-emerald-400' : 'text-red-400')}>
+                      {s.uptrend ? '多头' : '空头'}
                     </td>
                     <td className="text-right font-semibold">{s.score}</td>
                     <td className="pl-4 text-muted-foreground">{(s.reasons ?? []).join(' / ') || '—'}</td>
@@ -742,8 +762,8 @@ export function BotsDip() {
         </SectionCard>
 
         <div className="text-[11px] text-muted-foreground leading-relaxed border border-quant-border rounded-lg p-3">
-          规则说明（v2）：先过三道闸——ADX 低于上限（非强趋势）、本根反弹确认（不接飞刀）、评分≥2；然后用「收盘价 − k×ATR」
-          向下挂三档限价 maker 单。成交后止损/止盈全按入场时的 ATR 换算：−2.5ATR 硬止损、+1.5ATR 卖一半、+2.0ATR 清仓，
+          规则说明（v2.1）：先过三道闸——ADX 低于上限，或 EMA{cfg?.ema_fast ?? 50} 在 EMA{cfg?.ema_slow ?? 200} 上方（强趋势里的回调照接）、
+          本根反弹确认（不接飞刀）、评分≥2；然后用「收盘价 − k×ATR」向下挂三档限价 maker 单。成交后止损/止盈全按入场时的 ATR 换算：−2.5ATR 硬止损、+1.5ATR 卖一半、+2.0ATR 清仓，
           浮盈过 1ATR 启动 0.6ATR 移动止盈。同数据回测：v1 固定比例 358 笔 PF 1.02；v2 42 笔 PF 1.30，ATR 档位加宽后
           35 笔 PF 1.71、胜率 80%。只做现货、不做空、不加杠杆。
         </div>
