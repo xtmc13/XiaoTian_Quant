@@ -617,7 +617,7 @@ export function BotsDip() {
                     onChange={(e) => patch({ structure_exits: e.target.checked })}
                     className="rounded"
                   />
-                  止盈止损参考压力/支撑位（触压力清仓、跌破支撑止损，无有效结构位时回落到 ATR）
+                  触碰压力位止盈（支撑位不用于止损，下行保护仍按 ATR 硬止损；无有效压力位时回落到 ATR 止盈）
                 </label>
                 <NumField label="止损 = 均价 − k×ATR" value={cfg.stop_atr} onChange={(v) => patch({ stop_atr: v })} step={0.1} disabled={!cfg.use_atr} />
                 <NumField label="第一止盈 = +k×ATR" value={cfg.tp1_atr} onChange={(v) => patch({ tp1_atr: v })} step={0.1} disabled={!cfg.use_atr} />

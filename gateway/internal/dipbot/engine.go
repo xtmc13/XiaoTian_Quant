@@ -357,19 +357,17 @@ func managePositions(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 			trailStart = p.AvgPrice * (1 + cfg.TrailStartPct/100)
 			trailCb = p.AvgPrice * cfg.TrailCallbackPct / 100
 		}
-		// 技术位：压力位止盈、跌破支撑位止损。只在结构位确有空间时生效，
-		// 否则（位已穿/离得太近）回落到 ATR 口径，避免一个坏位把单子乱平。
-		var sup, res float64
+		// 技术位：只用压力位止盈。支撑位不做止损 —— 支撑是密集成交区，
+		// 盘中插针破一下太正常，按"跌破"止损等于把仓位交给随机波动去平；
+		// 下行保护统一交给 ATR 硬止损。
+		var res float64
 		if cfg.StructureExits {
-			sup, res = StructureLevels(p.Symbol)
+			_, res = StructureLevels(p.Symbol)
 		}
 		resValid := res > p.AvgPrice*1.005 && price >= res*0.998
-		supValid := sup > 0 && sup < p.AvgPrice*0.999 && price <= sup*1.002
 
 		reason := ""
 		switch {
-		case supValid:
-			reason = "support_break"
 		case price <= stopPrice:
 			reason = "stop_loss"
 		case !p.TP1Done && price >= tp1Price:
