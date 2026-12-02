@@ -123,11 +123,18 @@ type SignalRow struct {
 
 func ScanTable(userID int64) []SignalRow {
 	rows := ScanOnce(userID)
+	if rows == nil {
+		return []SignalRow{}
+	}
 	out := make([]SignalRow, 0, len(rows))
 	for _, s := range rows {
+		reasons := s.Reasons
+		if reasons == nil {
+			reasons = []string{}
+		}
 		out = append(out, SignalRow{
 			Symbol: s.Symbol, Price: s.Price, RSI: s.RSI, DD: s.DD,
-			VolMult: s.VolMult, Score: s.Score, Reasons: s.Reasons,
+			VolMult: s.VolMult, Score: s.Score, Reasons: reasons,
 			Eligible: s.Eligible, Skip: s.Skip,
 		})
 	}

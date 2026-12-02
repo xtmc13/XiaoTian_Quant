@@ -346,7 +346,7 @@ export function BotsDip() {
                 </label>
                 <textarea
                   rows={2}
-                  value={cfg.symbols.join(', ')}
+                  value={(cfg.symbols ?? []).join(', ')}
                   onChange={(e) =>
                     patch({
                       symbols: e.target.value
@@ -365,7 +365,7 @@ export function BotsDip() {
                 <div>
                   <label className="text-[11px] text-muted-foreground mb-1.5 block">阶梯跌幅 %（逗号分隔）</label>
                   <input
-                    value={cfg.ladder_pcts.join(', ')}
+                    value={(cfg.ladder_pcts ?? []).join(', ')}
                     onChange={(e) =>
                       patch({
                         ladder_pcts: e.target.value
@@ -547,7 +547,7 @@ export function BotsDip() {
                       {s.vol_mult.toFixed(2)}x
                     </td>
                     <td className="text-right font-semibold">{s.score}</td>
-                    <td className="pl-4 text-muted-foreground">{s.reasons.join(' / ') || '—'}</td>
+                    <td className="pl-4 text-muted-foreground">{(s.reasons ?? []).join(' / ') || '—'}</td>
                     <td className="pl-4">
                       {s.eligible ? (
                         <span className="text-emerald-400">可开仓</span>
