@@ -48,11 +48,6 @@ interface DipConfig {
   auto_min_depth_usdt?: number
   auto_max_zero_vol?: number
   auto_exclude?: string[]
-  auto_min_change_pct?: number
-  auto_max_change_pct?: number
-  auto_max_ext_atr?: number
-  auto_min_vol_surge?: number
-  auto_pin?: string[]
 }
 
 interface DipPosition {
@@ -552,65 +547,6 @@ export function BotsDip() {
                   <>
                     <div className="text-[10px] text-muted-foreground mt-1">
                       自动模式下手写名单只做兜底：选币器取不到名单时才会用它。
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 mt-2">
-                      <div>
-                        <label className="text-[11px] text-muted-foreground mb-1 block">24h涨幅下限%</label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={cfg.auto_min_change_pct ?? 3}
-                          onChange={(e) => patch({ auto_min_change_pct: Number(e.target.value) })}
-                          className={inputCls}
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted-foreground mb-1 block">24h涨幅上限%</label>
-                        <input
-                          type="number"
-                          step="1"
-                          value={cfg.auto_max_change_pct ?? 45}
-                          onChange={(e) => patch({ auto_max_change_pct: Number(e.target.value) })}
-                          className={inputCls}
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted-foreground mb-1 block">距EMA20上限（ATR）</label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={cfg.auto_max_ext_atr ?? 3}
-                          onChange={(e) => patch({ auto_max_ext_atr: Number(e.target.value) })}
-                          className={inputCls}
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted-foreground mb-1 block">量能倍数下限</label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={cfg.auto_min_vol_surge ?? 1.2}
-                          onChange={(e) => patch({ auto_min_vol_surge: Number(e.target.value) })}
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-                    <div className="mt-2">
-                      <label className="text-[11px] text-muted-foreground mb-1 block">
-                        固定必选（不受涨幅带限制·逗号分隔）
-                      </label>
-                      <input
-                        value={(cfg.auto_pin ?? []).join(', ')}
-                        onChange={(e) =>
-                          patch({
-                            auto_pin: e.target.value
-                              .split(/[,，\s]+/)
-                              .map((x) => x.trim().toUpperCase())
-                              .filter(Boolean),
-                          })
-                        }
-                        className={cn(inputCls, 'font-mono')}
-                      />
                     </div>
                     <div className="mt-2">
                       <label className="text-[11px] text-muted-foreground mb-1 block">

@@ -133,14 +133,6 @@ func LoadConfig(userID int64) (Config, error) {
 			cfg.AutoMinDepth, cfg.AutoMaxZeroVol = d.AutoMinDepth, d.AutoMaxZeroVol
 			cfg.AutoExclude = d.AutoExclude
 		}
-		if _, ok := probe["auto_min_change_pct"]; !ok {
-			d := DefaultConfig()
-			cfg.AutoMinChangePct, cfg.AutoMaxChangePct = d.AutoMinChangePct, d.AutoMaxChangePct
-			cfg.AutoMaxExtAtr, cfg.AutoMinVolSurge = d.AutoMaxExtAtr, d.AutoMinVolSurge
-		}
-		if _, ok := probe["auto_pin"]; !ok {
-			cfg.AutoPin = DefaultConfig().AutoPin
-		}
 		if _, ok := probe["trend_entries"]; !ok {
 			d := DefaultConfig()
 			cfg.TrendEntries, cfg.EmaFast, cfg.EmaSlow = d.TrendEntries, d.EmaFast, d.EmaSlow

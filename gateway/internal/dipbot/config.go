@@ -65,13 +65,6 @@ type Config struct {
 	AutoMaxZeroVol  float64  `json:"auto_max_zero_vol"`   // 7 天内零成交K线占比上限，超了视为代币化股票/僵尸币
 	AutoExclude     []string `json:"auto_exclude"`        // 永久排除的基础币（代币化股票等）
 
-	// 「起步带」：只接刚启动的，不接已经拉完的。
-	AutoMinChangePct float64  `json:"auto_min_change_pct"` // 24h 涨幅下限%，低于它说明还在底部没启动
-	AutoMaxChangePct float64  `json:"auto_max_change_pct"` // 24h 涨幅上限%，超过它算末段追高
-	AutoMaxExtAtr    float64  `json:"auto_max_ext_atr"`    // 收盘距 EMA20 的最大 ATR 倍数，0=关闭
-	AutoMinVolSurge  float64  `json:"auto_min_vol_surge"`  // 近24h成交额/前7日日均 下限，量能要跟上
-	AutoPin          []string `json:"auto_pin"`            // 固定必选：不受涨幅带限制，只过流动性与深度
-
 	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
 }
 
@@ -121,11 +114,6 @@ func DefaultConfig() Config {
 		AutoMinRangePct:  1.5,
 		AutoMinDepth:     10000,
 		AutoMaxZeroVol:   0.25,
-		AutoMinChangePct: 0.5,
-		AutoMaxChangePct: 60,
-		AutoMaxExtAtr:    6,
-		AutoMinVolSurge:  1,
-		AutoPin:          []string{},
 		AutoExclude:      []string{"NVDAB", "GOOGLB", "SOXSB", "CBRSB", "FLNCB", "AAPLB", "MSFTB", "TSLAB", "AMZNB", "METAB", "NFLXB", "SPYB", "XAUT", "PAXG", "USDC", "FDUSD", "TUSD", "DAI", "USD1", "RLUSD", "USDE", "BUSD", "EUR"},
 		FeePct:           0.001,
 	}
@@ -245,21 +233,6 @@ func (c *Config) Normalize() {
 	}
 	if c.AutoMinRangePct < 0 {
 		c.AutoMinRangePct = 0
-	}
-	if c.AutoMinChangePct < 0 {
-		c.AutoMinChangePct = 0
-	}
-	if c.AutoMaxChangePct <= 0 {
-		c.AutoMaxChangePct = 60
-	}
-	if c.AutoMaxChangePct < c.AutoMinChangePct {
-		c.AutoMaxChangePct = c.AutoMinChangePct
-	}
-	if c.AutoMaxExtAtr < 0 {
-		c.AutoMaxExtAtr = 0
-	}
-	if c.AutoMinVolSurge < 0 {
-		c.AutoMinVolSurge = 0
 	}
 	if c.AutoMinBars <= 0 {
 		c.AutoMinBars = 200
