@@ -301,7 +301,8 @@ type percEntry struct {
 // PerceiveAll 返回用户 watchlist 的感知快照（带 60s 缓存）。
 func PerceiveAll(userID int64) []Perception {
 	cfg, _ := LoadConfig(userID)
-	key := fmt.Sprintf("%d:%v", userID, cfg.Symbols)
+	syms, _ := EffectiveSymbols(cfg)
+	key := fmt.Sprintf("%d:%v", userID, syms)
 	percMu.Lock()
 	if e, ok := percCache[key]; ok && time.Since(e.at) < 60*time.Second {
 		percMu.Unlock()
@@ -310,8 +311,8 @@ func PerceiveAll(userID int64) []Perception {
 	percMu.Unlock()
 
 	btc, _ := market().FetchKlines("BTCUSDT", "1h", 120)
-	out := make([]Perception, 0, len(cfg.Symbols))
-	for _, sym := range cfg.Symbols {
+	out := make([]Perception, 0, len(syms))
+	for _, sym := range syms {
 		out = append(out, Perceive(sym, cfg, btc))
 	}
 	percMu.Lock()

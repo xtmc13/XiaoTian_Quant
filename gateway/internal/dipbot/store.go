@@ -124,6 +124,13 @@ func LoadConfig(userID int64) (Config, error) {
 	// 老配置没有 use_atr 键：整套落到 v2 默认（ATR 定档 + ADX 闸门 + 反弹确认）
 	var probe map[string]any
 	if json.Unmarshal(raw, &probe) == nil {
+		if _, ok := probe["auto_symbols"]; !ok {
+			d := DefaultConfig()
+			cfg.AutoSymbols, cfg.AutoSymbolsTop = d.AutoSymbols, d.AutoSymbolsTop
+			cfg.AutoMinQuoteVol, cfg.AutoMinBars = d.AutoMinQuoteVol, d.AutoMinBars
+			cfg.AutoRank = d.AutoRank
+			cfg.AutoMinRangePct = d.AutoMinRangePct
+		}
 		if _, ok := probe["trend_entries"]; !ok {
 			d := DefaultConfig()
 			cfg.TrendEntries, cfg.EmaFast, cfg.EmaSlow = d.TrendEntries, d.EmaFast, d.EmaSlow

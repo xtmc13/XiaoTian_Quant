@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/xiaotian-quant/gateway/internal/dipbot"
 	"github.com/xiaotian-quant/gateway/internal/pairlist"
 	"github.com/xiaotian-quant/gateway/internal/store"
 )
@@ -77,6 +78,13 @@ func init() {
 	// 默认注册成交量配对列表 producer，保证 /api/pairlist/whitelist 开箱即用
 	// （对齐 freqtrade 默认 VolumePairList 行为）。用户保存配置后会整体重建 manager。
 	applyDefaultPairlistConfig()
+	// 现货抄底机器人直接吃这份名单（每次读全局 manager，配置重建后自动跟随）
+	dipbot.PairSource = func() ([]string, error) {
+		if PairlistManager == nil {
+			return nil, nil
+		}
+		return PairlistManager.Whitelist("binance", "USDT")
+	}
 }
 
 // RestorePairlistConfig 在 store.InitDB() 之后调用：加载 DB 持久化的用户配置并

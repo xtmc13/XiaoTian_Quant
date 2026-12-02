@@ -43,6 +43,8 @@ interface DipConfig {
   trend_entries: boolean
   ema_fast: number
   ema_slow: number
+  auto_symbols: boolean
+  auto_symbols_top: number
 }
 
 interface DipPosition {
@@ -102,8 +104,16 @@ interface DipStats {
   today_entries: number
 }
 
+interface DipSymbolPool {
+  source: string
+  symbols: string[]
+  updated_at: string
+  note: string
+}
+
 interface DipState {
   config: DipConfig
+  symbol_pool?: DipSymbolPool
   positions: DipPosition[]
   entries: DipEntry[]
   scan: DipSignal[]
@@ -442,9 +452,39 @@ export function BotsDip() {
               </div>
 
               <div>
-                <label className="text-[11px] text-muted-foreground mb-1.5 block">
-                  币种（逗号分隔，现货 USDT 交易对）
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-[11px] text-muted-foreground block">
+                    币种（逗号分隔，现货 USDT 交易对）
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-quant-gold">
+                    <input
+                      type="checkbox"
+                      checked={cfg.auto_symbols}
+                      onChange={(e) => patch({ auto_symbols: e.target.checked })}
+                      className="rounded"
+                    />
+                    自动选币（跟随项目选币器）
+                  </label>
+                </div>
+                {cfg.auto_symbols && (
+                  <div className="flex items-center gap-2 mb-2 text-[11px]">
+                    <span className="text-muted-foreground">取前</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={cfg.auto_symbols_top}
+                      onChange={(e) => patch({ auto_symbols_top: Number(e.target.value) })}
+                      className="w-16 bg-quant-bg border border-quant-border rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-quant-gold/50"
+                    />
+                    <span className="text-muted-foreground">个</span>
+                    <span className="text-muted-foreground">|</span>
+                    <span className="text-quant-gold">
+                      当前币池 {data?.symbol_pool?.source === 'auto' ? '自动' : data?.symbol_pool?.source === 'auto-fallback' ? '已回退手写' : '手写'}：
+                      {(data?.symbol_pool?.symbols ?? cfg.symbols ?? []).map((x) => x.replace('USDT', '')).join(' / ') || '—'}
+                    </span>
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   value={(cfg.symbols ?? []).join(', ')}
@@ -456,8 +496,14 @@ export function BotsDip() {
                         .filter(Boolean),
                     })
                   }
-                  className={cn(inputCls, 'font-mono')}
+                  disabled={cfg.auto_symbols}
+                  className={cn(inputCls, 'font-mono', cfg.auto_symbols && 'opacity-40')}
                 />
+                {cfg.auto_symbols && (
+                  <div className="text-[10px] text-muted-foreground mt-1">
+                    自动模式下手写名单只做兜底：选币器取不到名单时才会用它。
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

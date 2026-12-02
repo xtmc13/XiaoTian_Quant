@@ -416,11 +416,15 @@ type signal struct {
 	Skip     string
 }
 
+// lastPoolNote 记住上次播报过的自动选币名单，避免每个周期刷同一条事件。
+var lastPoolNote string
+
 // ScanOnce 对 watchlist 跑一遍指标，用于页面「现在扫到什么」展示（只读，不下单）。
 func ScanOnce(userID int64) []signal {
 	cfg, _ := LoadConfig(userID)
 	out := []signal{}
-	for _, sym := range cfg.Symbols {
+	syms, _ := EffectiveSymbols(cfg)
+	for _, sym := range syms {
 		out = append(out, evaluate(sym, cfg))
 	}
 	return out
@@ -548,7 +552,15 @@ func scan(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 			return
 		}
 	}
-	for _, sym := range cfg.Symbols {
+	syms, src := EffectiveSymbols(cfg)
+	if src == "auto" {
+		note := symbolPoolSummary(cfg)
+		if note != lastPoolNote {
+			lastPoolNote = note
+			addEvent(userID, "info", "", note)
+		}
+	}
+	for _, sym := range syms {
 		if held[sym] {
 			continue
 		}

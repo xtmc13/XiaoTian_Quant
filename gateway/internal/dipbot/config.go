@@ -53,6 +53,15 @@ type Config struct {
 	EmaFast      int  `json:"ema_fast"`
 	EmaSlow      int  `json:"ema_slow"`
 
+	// 自动选币：直接吃项目内置选币器（pairlist）的名单，不用手写 symbols。
+	// 取不到名单时自动回退 Symbols，机器人不会因选币失败停摆。
+	AutoSymbols     bool    `json:"auto_symbols"`
+	AutoSymbolsTop  int     `json:"auto_symbols_top"`
+	AutoMinQuoteVol float64 `json:"auto_min_quote_vol"` // 24h 成交额下限（USDT），过滤薄盘
+	AutoMinBars     int     `json:"auto_min_bars"`      // 1h 最少历史根数，过滤刚上线的新币
+	AutoRank        string  `json:"auto_rank"`          // gainers=24h涨幅榜 / losers=跌幅榜 / none=不排序
+	AutoMinRangePct float64 `json:"auto_min_range_pct"` // 24h (高-低)/低 下限%，剔掉横成一条线的稳定币/RWA
+
 	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
 }
 
@@ -94,6 +103,12 @@ func DefaultConfig() Config {
 		TrendEntries:     true,
 		EmaFast:          50,
 		EmaSlow:          200,
+		AutoSymbols:      true,
+		AutoSymbolsTop:   8,
+		AutoMinQuoteVol:  5000000,
+		AutoMinBars:      200,
+		AutoRank:         "gainers",
+		AutoMinRangePct:  1.5,
 		FeePct:           0.001,
 	}
 }
@@ -192,6 +207,26 @@ func (c *Config) Normalize() {
 	}
 	if c.ADXMax < 0 {
 		c.ADXMax = 0
+	}
+	if c.AutoSymbolsTop <= 0 {
+		c.AutoSymbolsTop = 8
+	}
+	if c.AutoMinQuoteVol < 0 {
+		c.AutoMinQuoteVol = 0
+	}
+	switch c.AutoRank {
+	case "gainers", "losers", "none":
+	default:
+		c.AutoRank = "gainers"
+	}
+	if c.AutoMinRangePct < 0 {
+		c.AutoMinRangePct = 0
+	}
+	if c.AutoMinBars <= 0 {
+		c.AutoMinBars = 200
+	}
+	if c.AutoSymbolsTop > 50 {
+		c.AutoSymbolsTop = 50
 	}
 	if c.EmaFast <= 0 {
 		c.EmaFast = 50

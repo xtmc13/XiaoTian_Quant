@@ -92,12 +92,13 @@ func DipBotState(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{
-		"config":    cfg,
-		"positions": rows,
-		"entries":   dipbot.PendingEntries(uid),
-		"scan":      dipbot.ScanTable(uid),
-		"events":    dipbot.RecentEvents(uid, 80),
-		"stats":     dipbot.ComputeStats(uid),
+		"config":      cfg,
+		"symbol_pool": dipbot.SymbolPoolOf(cfg),
+		"positions":   rows,
+		"entries":     dipbot.PendingEntries(uid),
+		"scan":        dipbot.ScanTable(uid),
+		"events":      dipbot.RecentEvents(uid, 80),
+		"stats":       dipbot.ComputeStats(uid),
 	}})
 }
 
