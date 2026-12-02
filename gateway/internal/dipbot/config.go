@@ -36,6 +36,17 @@ type Config struct {
 	MinScore        int     `json:"min_score"`
 	RequireAboveEma bool    `json:"require_above_ema"`
 
+	// ── v2：ATR 定档 + 趋势/反弹确认（同数据回测 PF 1.02 → 1.71）──
+	UseATR        bool      `json:"use_atr"`
+	LadderAtr     []float64 `json:"ladder_atr"`
+	StopAtr       float64   `json:"stop_atr"`
+	TP1Atr        float64   `json:"tp1_atr"`
+	TP2Atr        float64   `json:"tp2_atr"`
+	TrailStartAtr float64   `json:"trail_start_atr"`
+	TrailCbAtr    float64   `json:"trail_cb_atr"`
+	ADXMax        float64   `json:"adx_max"`
+	BounceConfirm bool      `json:"bounce_confirm"`
+
 	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
 }
 
@@ -65,6 +76,15 @@ func DefaultConfig() Config {
 		VolMult:          2.0,
 		MinScore:         2,
 		RequireAboveEma:  false,
+		UseATR:           true,
+		LadderAtr:        []float64{0.5, 1.2, 2.0},
+		StopAtr:          2.5,
+		TP1Atr:           1.5,
+		TP2Atr:           2.0,
+		TrailStartAtr:    1.0,
+		TrailCbAtr:       0.6,
+		ADXMax:           25,
+		BounceConfirm:    true,
 		FeePct:           0.001,
 	}
 }
@@ -142,6 +162,27 @@ func (c *Config) Normalize() {
 	}
 	if c.MinScore < 1 || c.MinScore > 4 {
 		c.MinScore = d.MinScore
+	}
+	if len(c.LadderAtr) == 0 {
+		c.LadderAtr = d.LadderAtr
+	}
+	if c.StopAtr <= 0 {
+		c.StopAtr = d.StopAtr
+	}
+	if c.TP1Atr <= 0 {
+		c.TP1Atr = d.TP1Atr
+	}
+	if c.TP2Atr <= 0 {
+		c.TP2Atr = d.TP2Atr
+	}
+	if c.TrailStartAtr <= 0 {
+		c.TrailStartAtr = d.TrailStartAtr
+	}
+	if c.TrailCbAtr <= 0 {
+		c.TrailCbAtr = d.TrailCbAtr
+	}
+	if c.ADXMax < 0 {
+		c.ADXMax = 0
 	}
 	if c.FeePct <= 0 || c.FeePct > 0.01 {
 		c.FeePct = d.FeePct

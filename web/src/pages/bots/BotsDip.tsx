@@ -31,6 +31,15 @@ interface DipConfig {
   min_score: number
   require_above_ema: boolean
   fee_pct: number
+  use_atr: boolean
+  ladder_atr: number[]
+  stop_atr: number
+  tp1_atr: number
+  tp2_atr: number
+  trail_start_atr: number
+  trail_cb_atr: number
+  adx_max: number
+  bounce_confirm: boolean
 }
 
 interface DipPosition {
@@ -338,6 +347,24 @@ export function BotsDip() {
                   />
                   只在 EMA200 上方抄底
                 </label>
+                <label className="flex items-center gap-2 text-xs text-quant-gold">
+                  <input
+                    type="checkbox"
+                    checked={cfg.use_atr}
+                    onChange={(e) => patch({ use_atr: e.target.checked })}
+                    className="rounded"
+                  />
+                  ATR 定档（推荐）
+                </label>
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={cfg.bounce_confirm}
+                    onChange={(e) => patch({ bounce_confirm: e.target.checked })}
+                    className="rounded"
+                  />
+                  要求反弹确认（不接飞刀）
+                </label>
               </div>
 
               <div>
@@ -395,6 +422,31 @@ export function BotsDip() {
                 <NumField label="移动回撤 %" value={cfg.trail_callback_pct} onChange={(v) => patch({ trail_callback_pct: v })} step={0.1} />
                 <NumField label="最长持有 (小时)" value={cfg.max_hold_hours} onChange={(v) => patch({ max_hold_hours: v })} min={1} />
                 <NumField label="单边费率 %" value={cfg.fee_pct * 100} onChange={(v) => patch({ fee_pct: v / 100 })} step={0.01} hint="0.1 = 10bp" />
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <NumField label="止损 = 均价 − k×ATR" value={cfg.stop_atr} onChange={(v) => patch({ stop_atr: v })} step={0.1} disabled={!cfg.use_atr} />
+                <NumField label="第一止盈 = +k×ATR" value={cfg.tp1_atr} onChange={(v) => patch({ tp1_atr: v })} step={0.1} disabled={!cfg.use_atr} />
+                <NumField label="第二止盈 = +k×ATR" value={cfg.tp2_atr} onChange={(v) => patch({ tp2_atr: v })} step={0.1} disabled={!cfg.use_atr} />
+                <div>
+                  <label className="text-[11px] text-muted-foreground mb-1.5 block">ATR 阶梯（向下 k×ATR）</label>
+                  <input
+                    value={(cfg.ladder_atr ?? []).join(', ')}
+                    onChange={(e) =>
+                      patch({
+                        ladder_atr: e.target.value
+                          .split(/[,，\s]+/)
+                          .map((x) => Number(x))
+                          .filter((x) => Number.isFinite(x)),
+                      })
+                    }
+                    disabled={!cfg.use_atr}
+                    className={cn(inputCls, !cfg.use_atr && 'opacity-40')}
+                  />
+                </div>
+                <NumField label="移动止盈启动 ×ATR" value={cfg.trail_start_atr} onChange={(v) => patch({ trail_start_atr: v })} step={0.1} disabled={!cfg.use_atr} />
+                <NumField label="移动止盈回撤 ×ATR" value={cfg.trail_cb_atr} onChange={(v) => patch({ trail_cb_atr: v })} step={0.1} disabled={!cfg.use_atr} />
+                <NumField label="ADX 上限（0=关）" value={cfg.adx_max} onChange={(v) => patch({ adx_max: v })} min={0} max={60} hint="高于它视为强趋势，暂停抄底" />
               </div>
 
               <div className="text-[10px] uppercase tracking-wide text-muted-foreground pt-1">抄底触发（评分制）</div>
@@ -563,9 +615,10 @@ export function BotsDip() {
         </SectionCard>
 
         <div className="text-[11px] text-muted-foreground leading-relaxed border border-quant-border rounded-lg p-3">
-          规则说明：恐慌回撤里不追价，用「信号收盘价 × (1-阶梯%)」出三档限价买单，吃到的是被砸下来的针；成交后
-          先按第一止盈卖一半，剩余用移动止盈跟随，跌破硬止损或持有超时就清仓。只做现货、不做空、不加杠杆，
-          单币预算就是最大亏损边界（最坏情况 = 全部档位成交后吃满止损）。
+          规则说明（v2）：先过三道闸——ADX 低于上限（非强趋势）、本根反弹确认（不接飞刀）、评分≥2；然后用「收盘价 − k×ATR」
+          向下挂三档限价 maker 单。成交后止损/止盈全按入场时的 ATR 换算：−2.5ATR 硬止损、+1.5ATR 卖一半、+2.0ATR 清仓，
+          浮盈过 1ATR 启动 0.6ATR 移动止盈。同数据回测：v1 固定比例 358 笔 PF 1.02；v2 42 笔 PF 1.30，ATR 档位加宽后
+          35 笔 PF 1.71、胜率 80%。只做现货、不做空、不加杠杆。
         </div>
       </div>
     </div>

@@ -45,12 +45,24 @@ func ensureTables() error {
 			cost DOUBLE PRECISION NOT NULL,
 			tp1_done BOOLEAN NOT NULL DEFAULT FALSE,
 			high_water DOUBLE PRECISION NOT NULL DEFAULT 0,
+			atr DOUBLE PRECISION NOT NULL DEFAULT 0,
+			stop_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+			tp1_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+			tp2_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+			trail_start DOUBLE PRECISION NOT NULL DEFAULT 0,
+			trail_cb DOUBLE PRECISION NOT NULL DEFAULT 0,
 			status TEXT NOT NULL,
 			realized DOUBLE PRECISION NOT NULL DEFAULT 0,
 			opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			closed_at TIMESTAMPTZ
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_dip_pos_status ON xt_dip_bot_positions(user_id, status)`,
+		`ALTER TABLE xt_dip_bot_positions ADD COLUMN IF NOT EXISTS atr DOUBLE PRECISION NOT NULL DEFAULT 0`,
+		`ALTER TABLE xt_dip_bot_positions ADD COLUMN IF NOT EXISTS stop_price DOUBLE PRECISION NOT NULL DEFAULT 0`,
+		`ALTER TABLE xt_dip_bot_positions ADD COLUMN IF NOT EXISTS tp1_price DOUBLE PRECISION NOT NULL DEFAULT 0`,
+		`ALTER TABLE xt_dip_bot_positions ADD COLUMN IF NOT EXISTS tp2_price DOUBLE PRECISION NOT NULL DEFAULT 0`,
+		`ALTER TABLE xt_dip_bot_positions ADD COLUMN IF NOT EXISTS trail_start DOUBLE PRECISION NOT NULL DEFAULT 0`,
+		`ALTER TABLE xt_dip_bot_positions ADD COLUMN IF NOT EXISTS trail_cb DOUBLE PRECISION NOT NULL DEFAULT 0`,
 		`CREATE TABLE IF NOT EXISTS xt_dip_bot_events (
 			id BIGSERIAL PRIMARY KEY,
 			user_id BIGINT NOT NULL,
@@ -109,6 +121,18 @@ func LoadConfig(userID int64) (Config, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return DefaultConfig(), err
 	}
+	// 老配置没有 use_atr 键：整套落到 v2 默认（ATR 定档 + ADX 闸门 + 反弹确认）
+	var probe map[string]any
+	if json.Unmarshal(raw, &probe) == nil {
+		if _, ok := probe["use_atr"]; !ok {
+			d := DefaultConfig()
+			cfg.UseATR = d.UseATR
+			cfg.LadderAtr = d.LadderAtr
+			cfg.StopAtr, cfg.TP1Atr, cfg.TP2Atr = d.StopAtr, d.TP1Atr, d.TP2Atr
+			cfg.TrailStartAtr, cfg.TrailCbAtr = d.TrailStartAtr, d.TrailCbAtr
+			cfg.ADXMax, cfg.BounceConfirm = d.ADXMax, d.BounceConfirm
+		}
+	}
 	cfg.Normalize()
 	return cfg, nil
 }
@@ -164,17 +188,23 @@ type Entry struct {
 }
 
 type Position struct {
-	ID        string     `json:"id"`
-	Symbol    string     `json:"symbol"`
-	Qty       float64    `json:"qty"`
-	AvgPrice  float64    `json:"avg_price"`
-	Cost      float64    `json:"cost"`
-	TP1Done   bool       `json:"tp1_done"`
-	HighWater float64    `json:"high_water"`
-	Status    string     `json:"status"`
-	Realized  float64    `json:"realized"`
-	OpenedAt  time.Time  `json:"opened_at"`
-	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+	ID         string     `json:"id"`
+	Symbol     string     `json:"symbol"`
+	Qty        float64    `json:"qty"`
+	AvgPrice   float64    `json:"avg_price"`
+	Cost       float64    `json:"cost"`
+	TP1Done    bool       `json:"tp1_done"`
+	HighWater  float64    `json:"high_water"`
+	Atr        float64    `json:"atr"`
+	StopPrice  float64    `json:"stop_price"`
+	TP1Price   float64    `json:"tp1_price"`
+	TP2Price   float64    `json:"tp2_price"`
+	TrailStart float64    `json:"trail_start"`
+	TrailCb    float64    `json:"trail_cb"`
+	Status     string     `json:"status"`
+	Realized   float64    `json:"realized"`
+	OpenedAt   time.Time  `json:"opened_at"`
+	ClosedAt   *time.Time `json:"closed_at,omitempty"`
 }
 
 type Event struct {
@@ -214,7 +244,8 @@ func pendingEntries(userID int64) []Entry {
 func openPositions(userID int64) []Position {
 	db := store.GetDB()
 	out := []Position{}
-	rows, err := db.Query(`SELECT id, symbol, qty, avg_price, cost, tp1_done, high_water, status, realized, opened_at, closed_at
+	rows, err := db.Query(`SELECT id, symbol, qty, avg_price, cost, tp1_done, high_water, status, realized, opened_at, closed_at,
+		COALESCE(atr,0), COALESCE(stop_price,0), COALESCE(tp1_price,0), COALESCE(tp2_price,0), COALESCE(trail_start,0), COALESCE(trail_cb,0)
 		FROM xt_dip_bot_positions WHERE user_id=$1 AND status='open' ORDER BY opened_at`, userID)
 	if err != nil {
 		return out
@@ -222,7 +253,8 @@ func openPositions(userID int64) []Position {
 	defer rows.Close()
 	for rows.Next() {
 		var p Position
-		if rows.Scan(&p.ID, &p.Symbol, &p.Qty, &p.AvgPrice, &p.Cost, &p.TP1Done, &p.HighWater, &p.Status, &p.Realized, &p.OpenedAt, &p.ClosedAt) == nil {
+		if rows.Scan(&p.ID, &p.Symbol, &p.Qty, &p.AvgPrice, &p.Cost, &p.TP1Done, &p.HighWater, &p.Status, &p.Realized, &p.OpenedAt, &p.ClosedAt,
+			&p.Atr, &p.StopPrice, &p.TP1Price, &p.TP2Price, &p.TrailStart, &p.TrailCb) == nil {
 			out = append(out, p)
 		}
 	}
@@ -241,7 +273,7 @@ func insertEntry(e Entry) {
 
 func entryCountToday(userID int64) int {
 	var n int
-	_ = store.GetDB().QueryRow(`SELECT COUNT(*) FROM xt_dip_bot_entries WHERE user_id=$1 AND created_at > NOW() - INTERVAL '24 hours'`, userID).Scan(&n)
+	_ = store.GetDB().QueryRow(`SELECT COUNT(DISTINCT symbol) FROM xt_dip_bot_entries WHERE user_id=$1 AND status='filled' AND created_at > NOW() - INTERVAL '24 hours'`, userID).Scan(&n)
 	return n
 }
 

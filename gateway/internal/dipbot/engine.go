@@ -228,16 +228,38 @@ func syncEntries(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 	}
 }
 
+func atrOf(symbol, interval string) float64 {
+	kl, err := market().FetchKlines(symbol, interval, 120)
+	if err != nil || len(kl) < 20 {
+		return 0
+	}
+	highs := make([]float64, 0, len(kl))
+	lows := make([]float64, 0, len(kl))
+	closes := make([]float64, 0, len(kl))
+	for _, b := range kl {
+		highs = append(highs, toF(b["high"]))
+		lows = append(lows, toF(b["low"]))
+		closes = append(closes, toF(b["close"]))
+	}
+	return atr(highs, lows, closes, 14)
+}
+
 func applyFill(userID int64, cfg Config, symbol string, price, qty, fee float64) {
 	db := store.GetDB()
 	if db == nil {
 		return
 	}
+	atrVal := 0.0
+	if cfg.UseATR {
+		atrVal = atrOf(symbol, cfg.Interval)
+	}
 	pos := findOpenPosition(userID, symbol)
 	if pos == nil {
 		id := uuid.NewString()[:8]
-		_, err := db.Exec(`INSERT INTO xt_dip_bot_positions(id,user_id,symbol,qty,avg_price,cost,high_water,status)
-			VALUES($1,$2,$3,$4,$5,$6,$7,'open')`, id, userID, symbol, qty, price, price*qty+fee, price)
+		stop, tp1, tp2, ts, tcb := levelsFor(cfg, price, atrVal)
+		_, err := db.Exec(`INSERT INTO xt_dip_bot_positions(id,user_id,symbol,qty,avg_price,cost,high_water,status,atr,stop_price,tp1_price,tp2_price,trail_start,trail_cb)
+			VALUES($1,$2,$3,$4,$5,$6,$7,'open',$8,$9,$10,$11,$12,$13)`,
+			id, userID, symbol, qty, price, price*qty+fee, price, atrVal, stop, tp1, tp2, ts, tcb)
 		if err != nil {
 			log.Printf("[dipbot] insert position: %v", err)
 		}
@@ -245,11 +267,25 @@ func applyFill(userID int64, cfg Config, symbol string, price, qty, fee float64)
 	}
 	totalQty := pos.Qty + qty
 	avg := (pos.Cost + price*qty + fee) / totalQty
+	stop, tp1, tp2, ts, tcb := levelsFor(cfg, avg, atrVal)
 	_, err := db.Exec(`UPDATE xt_dip_bot_positions SET qty=$2, avg_price=$3, cost=$4,
-		high_water=GREATEST(high_water,$3) WHERE id=$1`, pos.ID, totalQty, avg, pos.Cost+price*qty+fee)
+		high_water=GREATEST(high_water,$3), atr=$5, stop_price=$6, tp1_price=$7, tp2_price=$8, trail_start=$9, trail_cb=$10 WHERE id=$1`,
+		pos.ID, totalQty, avg, pos.Cost+price*qty+fee, atrVal, stop, tp1, tp2, ts, tcb)
 	if err != nil {
 		log.Printf("[dipbot] update position: %v", err)
 	}
+}
+
+// levelsFor 按均价与入场 ATR 换算四道出场价位；ATR 缺失时返回 0（回落到百分比口径）。
+func levelsFor(cfg Config, avg, atrVal float64) (stop, tp1, tp2, trailStart, trailCb float64) {
+	if !cfg.UseATR || atrVal <= 0 {
+		return 0, 0, 0, 0, 0
+	}
+	return avg - cfg.StopAtr*atrVal,
+		avg + cfg.TP1Atr*atrVal,
+		avg + cfg.TP2Atr*atrVal,
+		avg + cfg.TrailStartAtr*atrVal,
+		cfg.TrailCbAtr * atrVal
 }
 
 func findOpenPosition(userID int64, symbol string) *Position {
@@ -274,25 +310,35 @@ func managePositions(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 			_, _ = store.GetDB().Exec(`UPDATE xt_dip_bot_positions SET high_water=$2 WHERE id=$1`, p.ID, price)
 			p.HighWater = price
 		}
+		stopPrice, tp1Price, tp2Price := p.StopPrice, p.TP1Price, p.TP2Price
+		trailStart, trailCb := p.TrailStart, p.TrailCb
+		if stopPrice <= 0 || tp1Price <= 0 {
+			// 兼容旧仓（ATR 字段为空）：回落到百分比口径
+			stopPrice = p.AvgPrice * (1 - cfg.StopPct/100)
+			tp1Price = p.AvgPrice * (1 + cfg.TP1Pct/100)
+			tp2Price = p.AvgPrice * (1 + cfg.TP2Pct/100)
+			trailStart = p.AvgPrice * (1 + cfg.TrailStartPct/100)
+			trailCb = p.AvgPrice * cfg.TrailCallbackPct / 100
+		}
 		reason := ""
 		switch {
-		case price <= p.AvgPrice*(1-cfg.StopPct/100):
+		case price <= stopPrice:
 			reason = "stop_loss"
-		case !p.TP1Done && price >= p.AvgPrice*(1+cfg.TP1Pct/100):
+		case !p.TP1Done && price >= tp1Price:
 			sellQty := p.Qty * cfg.TP1Ratio
 			if doSell(userID, cfg, ad, p, price, sellQty, "tp1") {
 				remain := p.Qty - sellQty
 				_, _ = store.GetDB().Exec(`UPDATE xt_dip_bot_positions SET qty=$2, tp1_done=TRUE WHERE id=$1`, p.ID, remain)
-				addEvent(userID, "trade", p.Symbol, fmt.Sprintf("第一批止盈 +%.2f%% 卖出 %.6g", cfg.TP1Pct, sellQty))
+				addEvent(userID, "trade", p.Symbol, fmt.Sprintf("第一批止盈 @%.6g 卖出 %.6g", tp1Price, sellQty))
 				if remain <= 0 {
 					continue
 				}
 			}
 			continue
-		case price >= p.AvgPrice*(1+cfg.TP2Pct/100):
-			reason = "take_profit_2"
-		case p.HighWater >= p.AvgPrice*(1+cfg.TrailStartPct/100) && price <= p.HighWater*(1-cfg.TrailCallbackPct/100):
+		case p.HighWater >= trailStart && trailCb > 0 && price <= p.HighWater-trailCb:
 			reason = "trail_stop"
+		case price >= tp2Price:
+			reason = "take_profit_2"
 		case time.Since(p.OpenedAt) >= time.Duration(cfg.MaxHoldHours)*time.Hour:
 			reason = "max_hold"
 		}
@@ -360,6 +406,9 @@ type signal struct {
 	RSI      float64
 	DD       float64
 	VolMult  float64
+	Atr      float64
+	Adx      float64
+	Bounce   bool
 	Score    int
 	Reasons  []string
 	Eligible bool
@@ -385,12 +434,17 @@ func evaluate(symbol string, cfg Config) signal {
 	}
 	closes := make([]float64, 0, len(kl))
 	vols := make([]float64, 0, len(kl))
+	highs := make([]float64, 0, len(kl))
+	lows := make([]float64, 0, len(kl))
 	high24 := 0.0
 	for _, b := range kl {
 		closes = append(closes, toF(b["close"]))
 		vols = append(vols, toF(b["volume"]))
-		if h := toF(b["high"]); h > high24 {
-			high24 = h
+		hi := toF(b["high"])
+		highs = append(highs, hi)
+		lows = append(lows, toF(b["low"]))
+		if hi > high24 {
+			high24 = hi
 		}
 	}
 	last := closes[len(closes)-1]
@@ -413,6 +467,11 @@ func evaluate(symbol string, cfg Config) signal {
 		s.VolMult = vols[len(vols)-1] / avgVol
 	}
 	e200 := ema(closes, 200)
+	s.Atr = atr(highs, lows, closes, 14)
+	s.Adx = adx(highs, lows, closes, 14)
+	// 反弹确认：本根收阳，或 3 根动量转正（不接还在下砸的刀）
+	prev := closes[len(closes)-2]
+	s.Bounce = last > prev || (len(closes) >= 4 && last > closes[len(closes)-4])
 
 	score := 0
 	if s.DD >= cfg.DDPct {
@@ -436,6 +495,18 @@ func evaluate(symbol string, cfg Config) signal {
 	if cfg.RequireAboveEma && e200 > 0 && last < e200 {
 		s.Eligible = false
 		s.Skip = "价格在 EMA200 下方"
+	}
+	if cfg.ADXMax > 0 && s.Adx >= cfg.ADXMax {
+		s.Eligible = false
+		s.Skip = fmt.Sprintf("ADX%.0f 强趋势，不抄底", s.Adx)
+	}
+	if cfg.BounceConfirm && !s.Bounce {
+		s.Eligible = false
+		s.Skip = "等待反弹确认"
+	}
+	if cfg.UseATR && s.Atr <= 0 {
+		s.Eligible = false
+		s.Skip = "ATR 不可用"
 	}
 	if !s.Eligible && s.Skip == "" {
 		s.Skip = "评分不足"
@@ -488,13 +559,26 @@ func scan(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 }
 
 func placeLadder(userID int64, cfg Config, ad *adapter.BinanceAdapter, sig signal) bool {
-	tranche := cfg.BudgetPerSymbol / float64(len(cfg.LadderPcts))
+	var levels []float64
+	if cfg.UseATR && sig.Atr > 0 && len(cfg.LadderAtr) > 0 {
+		for _, k := range cfg.LadderAtr {
+			if lvl := sig.Price - k*sig.Atr; lvl > 0 {
+				levels = append(levels, lvl)
+			}
+		}
+	} else {
+		for _, pct := range cfg.LadderPcts {
+			levels = append(levels, sig.Price*(1-pct/100))
+		}
+	}
+	if len(levels) == 0 {
+		return false
+	}
+	tranche := cfg.BudgetPerSymbol / float64(len(levels))
 	placed := false
-	for _, pct := range cfg.LadderPcts {
-		price := sig.Price * (1 - pct/100)
+	for _, price := range levels {
 		qty := tranche / price
-		notional := price * qty
-		if notional < 6 { // 币安现货最小名义额 5U，留一点余量
+		if price*qty < 6 { // 币安现货最小名义额 5U，留一点余量
 			continue
 		}
 		e := Entry{
