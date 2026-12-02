@@ -93,6 +93,7 @@ interface DipSignal {
   reasons: string[]
   eligible: boolean
   skip: string
+  verdict?: string
 }
 
 interface DipStats {
@@ -836,6 +837,7 @@ export function BotsDip() {
                   <th className="text-right">RSI(14)</th>
                   <th className="text-right">量比</th>
                   <th className="text-center">结构</th>
+                  <th className="text-center">盘面</th>
                   <th className="text-right">评分</th>
                   <th className="text-left pl-4">触发原因</th>
                   <th className="text-left pl-4">状态</th>
@@ -853,6 +855,17 @@ export function BotsDip() {
                     </td>
                     <td className={cn('text-center', s.uptrend ? 'text-emerald-400' : 'text-red-400')}>
                       {s.uptrend ? '多头' : '空头'}
+                    </td>
+                    <td className="text-center">
+                      <span
+                        className={cn(
+                          s.verdict === '可候选' && 'text-emerald-400',
+                          s.verdict === '禁止' && 'text-red-400',
+                          (!s.verdict || s.verdict === '观察') && 'text-muted-foreground',
+                        )}
+                      >
+                        {s.verdict ?? '—'}
+                      </span>
                     </td>
                     <td className="text-right font-semibold">{s.score}</td>
                     <td className="pl-4 text-muted-foreground">{(s.reasons ?? []).join(' / ') || '—'}</td>

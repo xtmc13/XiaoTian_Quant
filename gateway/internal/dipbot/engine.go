@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -575,6 +576,17 @@ func scan(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 			addEvent(userID, level, "", note)
 		}
 	}
+	// 盘面感知接入：结论「禁止」直接不放行（瀑布/下跌中继，接就是接刀），
+	// 「可候选」优先占仓位名额。感知层自带 60s 缓存，不额外打行情。
+	verdict := map[string]string{}
+	for _, p := range PerceiveAll(userID) {
+		verdict[p.Symbol] = p.Verdict
+	}
+	type cand struct {
+		sig signal
+		pri int
+	}
+	cands := make([]cand, 0, len(syms))
 	for _, sym := range syms {
 		if held[sym] {
 			continue
@@ -584,12 +596,29 @@ func scan(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 				continue
 			}
 		}
+		if verdict[sym] == "禁止" {
+			continue
+		}
 		sig := evaluate(sym, cfg)
 		if !sig.Eligible {
 			continue
 		}
+		pri := 1
+		if verdict[sym] == "可候选" {
+			pri = 0
+		}
+		cands = append(cands, cand{sig: sig, pri: pri})
+	}
+	// 可候选排前面：仓位只有 3 个，先给盘面最配合的。
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].pri < cands[j].pri })
+	for _, c := range cands {
+		sig := c.sig
 		if placeLadder(userID, cfg, ad, sig) {
-			addEvent(userID, "signal", sym, fmt.Sprintf("触发抄底 评分%d %s @%.6g", sig.Score, strings.Join(sig.Reasons, "/"), sig.Price))
+			note := verdict[sig.Symbol]
+			if note == "" {
+				note = "无"
+			}
+			addEvent(userID, "signal", sig.Symbol, fmt.Sprintf("触发抄底 评分%d %s｜盘面%s @%.6g", sig.Score, strings.Join(sig.Reasons, "/"), note, sig.Price))
 		}
 		if len(openPositions(userID))+len(pendingEntries(userID)) >= cfg.MaxPositions {
 			return

@@ -123,6 +123,7 @@ type SignalRow struct {
 	Score    int      `json:"score"`
 	Reasons  []string `json:"reasons"`
 	Eligible bool     `json:"eligible"`
+	Verdict  string   `json:"verdict"`
 	Skip     string   `json:"skip"`
 }
 
@@ -149,8 +150,17 @@ func ScanTable(userID int64) []SignalRow {
 	if rows == nil {
 		return []SignalRow{}
 	}
+	verdict := map[string]string{}
+	for _, p := range PerceiveAll(userID) {
+		verdict[p.Symbol] = p.Verdict
+	}
 	out := make([]SignalRow, 0, len(rows))
 	for _, s := range rows {
+		v := verdict[s.Symbol]
+		eligible, skip := s.Eligible, s.Skip
+		if v == "禁止" {
+			eligible, skip = false, "盘面禁止"
+		}
 		reasons := s.Reasons
 		if reasons == nil {
 			reasons = []string{}
@@ -158,7 +168,7 @@ func ScanTable(userID int64) []SignalRow {
 		out = append(out, SignalRow{
 			Symbol: s.Symbol, Price: s.Price, RSI: s.RSI, DD: s.DD,
 			VolMult: s.VolMult, Adx: s.Adx, Uptrend: s.Uptrend, Score: s.Score, Reasons: reasons,
-			Eligible: s.Eligible, Skip: s.Skip,
+			Verdict: v, Eligible: eligible, Skip: skip,
 		})
 	}
 	scanMu.Lock()
