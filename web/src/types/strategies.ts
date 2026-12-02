@@ -253,6 +253,9 @@ export interface BacktestRequest {
   stop_loss_amount?: number
   stop_loss_price?: number
   first_order_price?: number
+  entry_pullback_enabled?: boolean
+  entry_pullback_ratio?: number
+  entry_pullback_timeout_sec?: number
   add_positions?: AddPositionItem[]
   moving_take_profit_tiers?: MovingTPTier[]
   stop_loss_type?: 'ratio' | 'amount' | 'price'

@@ -230,6 +230,9 @@ export function createDefaultCRAParams(market: 'spot' | 'contract'): CRAParams {
   const preset = market === 'contract' ? 'contract_martin' : 'martin'
   return {
     firstOrderPrice: 0,
+    entryPullbackEnabled: false,
+    entryPullbackRatio: 50,
+    entryPullbackTimeoutMin: 15,
     firstOrderAmount: defaults.firstOrderAmount,
     firstOrderMultiplier: 1,
     tradeCountMode: 'cycle',
@@ -248,6 +251,11 @@ export function createDefaultCRAParams(market: 'spot' | 'contract'): CRAParams {
     openCounterEmaPeriod: '15m',
     openTrendEmaEnabled: false,
     openTrendEmaPeriod: '15m',
+    trendEmaFast: 12,
+    trendEmaSlow: 26,
+    openMacdTrigger: 'cross_close',
+    openBreakoutLookback: 3,
+    openTrendGateMode: 'strict',
     openBollingerEnabled: false,
     openBollingerPeriod: 'close',
     openIndicator: 'none',

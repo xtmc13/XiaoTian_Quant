@@ -878,6 +878,23 @@ func (s *BaseCRAStrategy) signal(direction string, qty float64, reason string) *
 	if qty > 0 {
 		sig.Qty = qty
 	}
+	// 回踩挂 maker 模式：首单不追价，把限价挂在交叉根区间内（默认中位），
+	// 由执行层按限价单排队、按 maker 计费；超时撤单不市价补。
+	if (direction == "LONG" || direction == "SHORT") && strings.HasPrefix(reason, "cra first order") {
+		if p := s.params; p != nil && p.EntryPullbackEnabled && len(s.bars) > 0 {
+			b := s.bars[len(s.bars)-1]
+			if b.High > b.Low {
+				r := p.EntryPullbackRatio
+				if r < 0 {
+					r = 0
+				}
+				if r > 1 {
+					r = 1
+				}
+				sig.Price = b.Low + r*(b.High-b.Low)
+			}
+		}
+	}
 	return sig
 }
 

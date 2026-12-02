@@ -47,8 +47,8 @@ type CRAParams struct {
 	MovingTakeProfitTiers []*MovingTPTier `json:"moving_take_profit_tiers"`
 
 	// Contract open indicators
-	OpenMacdEnabled       bool   `json:"open_macd_enabled"`
-	OpenMacdPeriod        string `json:"open_macd_period"` // "close" | "5m" | "15m"
+	OpenMacdEnabled bool   `json:"open_macd_enabled"`
+	OpenMacdPeriod  string `json:"open_macd_period"` // "close" | "5m" | "15m"
 	// OpenMacdTrigger 开仓触发方式：
 	//   cross_close（默认）收盘金叉/死叉才进，滞后一根；
 	//   dif_turn 预判：DIF 由降转升（多）/由升转降（空）即进，柱子同向仍为负/正，
@@ -61,7 +61,7 @@ type CRAParams struct {
 	// OpenTrendGateMode 是趋势闸门的强度（2026-12-01）：strict=EMA 快慢线排列 +
 	// 收盘站边（默认，最稳但最慢）；dif_slope=只看 DIF 斜率转向（提前量，不等
 	// EMA 排列翻转，12:45 那根死叉即可放行做空）。两者都由引擎同一处闸门生效。
-	OpenTrendGateMode string `json:"open_trend_gate_mode"`
+	OpenTrendGateMode     string `json:"open_trend_gate_mode"`
 	OpenCounterEmaEnabled bool   `json:"open_counter_ema_enabled"`
 	OpenCounterEmaPeriod  string `json:"open_counter_ema_period"`
 	OpenTrendEmaEnabled   bool   `json:"open_trend_ema_enabled"`
@@ -143,6 +143,13 @@ type CRAParams struct {
 	EntryPostOnlyOffsetBps float64 `json:"entry_post_only_offset_bps"`
 	// EntryPostOnlyTimeoutSec 挂单超时秒数，超时撤单并市价补，默认300
 	EntryPostOnlyTimeoutSec int `json:"entry_post_only_timeout_sec"`
+	// EntryPullbackEnabled 收盘确认后不追价：在交叉根区间内挂限价等回踩，
+	// 成交按 maker 计费；等不到就放弃这一次信号，绝不市价追。
+	EntryPullbackEnabled bool `json:"entry_pullback_enabled"`
+	// EntryPullbackRatio 回踩挂单位置，0=交叉根最低价，0.5=中位（默认），1=最高价。
+	EntryPullbackRatio float64 `json:"entry_pullback_ratio"`
+	// EntryPullbackTimeoutSec 回踩限价有效秒数，超时撤单不市价补，默认 900（一根 15m）。
+	EntryPullbackTimeoutSec int `json:"entry_pullback_timeout_sec"`
 
 	// Contract burn
 	BurnGlobalEnabled    bool    `json:"burn_global_enabled"`
@@ -395,6 +402,9 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 	p.EntryOrderMode = strVal(raw, "entry_order_mode", "market")
 	p.EntryPostOnlyOffsetBps = numFloat(raw, "entry_post_only_offset_bps", 2)
 	p.EntryPostOnlyTimeoutSec = numInt(raw, "entry_post_only_timeout_sec", 300)
+	p.EntryPullbackEnabled = boolVal(raw, "entry_pullback_enabled", false)
+	p.EntryPullbackRatio = numFloat(raw, "entry_pullback_ratio", 0.5)
+	p.EntryPullbackTimeoutSec = numInt(raw, "entry_pullback_timeout_sec", 900)
 	p.BurnGlobalEnabled = boolVal(raw, "burn_global_enabled", false)
 	p.BurnGlobalThreshold = numInt(raw, "burn_global_threshold", 5)
 	p.BurnGlobalCloseRatio = numFloat(raw, "burn_global_close_ratio", defaultBurnGlobalCloseRatio)
@@ -543,6 +553,14 @@ func (p *CRAParams) Validate() error {
 	}
 	if p.BurnGlobalCloseRatio < 0.1 || p.BurnGlobalCloseRatio > 0.9 {
 		return fmt.Errorf("burn_global_close_ratio must be between 0.1 and 0.9")
+	}
+	if p.EntryPullbackEnabled {
+		if p.EntryPullbackRatio < 0 || p.EntryPullbackRatio > 1 {
+			return fmt.Errorf("entry_pullback_ratio must be between 0 and 1")
+		}
+		if p.EntryPullbackTimeoutSec < 0 || p.EntryPullbackTimeoutSec > 86400 {
+			return fmt.Errorf("entry_pullback_timeout_sec must be between 0 and 86400")
+		}
 	}
 	return nil
 }

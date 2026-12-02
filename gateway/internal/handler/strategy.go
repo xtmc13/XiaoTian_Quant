@@ -664,6 +664,9 @@ var preservedConfigKeys = []string{
 	"open_trend_ema_period",
 	"open_trend_gate_mode",
 	"reverse_tp_min_profit",
+	"entry_pullback_enabled",
+	"entry_pullback_ratio",
+	"entry_pullback_timeout_sec",
 }
 
 func preserveRecentConfigKeys(incoming map[string]any, existingJSON string) {

@@ -64,9 +64,9 @@ type Context struct {
 	BinanceWS        *exchange.BinanceWSStream
 	// MarketWatch 行情新鲜度巡检：WS 断流 → 告警 + REST 补价，避免逐笔
 	// 止盈止损静默失效（2026-12-01）。
-	MarketWatch *marketwatch.Monitor
-	MatchingService  *service.MatchingService
-	FundingTracker   *risk.FundingFeeTracker
+	MarketWatch     *marketwatch.Monitor
+	MatchingService *service.MatchingService
+	FundingTracker  *risk.FundingFeeTracker
 	// PortfolioGuard 组合级风控守卫（D3）：按账户聚合敞口/保证金/日盈亏，
 	// 超阈全局刹车只拦新开仓；nil 视为未接线。
 	PortfolioGuard *risk.PortfolioGuard
@@ -2063,7 +2063,7 @@ func (ctx *Context) wireStrategyEngine() {
 		// （如 "macd"）而非配置 id，GetStrategyConfig 按 id 查永远落空——这曾导致
 		// execution_mode=paper 与杠杆/TP/SL 配置被静默跳过，信号单直连真实交易所。
 		if cfg := findStrategyConfigForSignal(signal); cfg != nil {
-			applyStrategyExecConfig(req, cfg, string(signal.Direction))
+			applyStrategyExecConfig(req, cfg, signal)
 			if err := ctx.requireLiveReady(cfg, signal.Symbol); err != nil {
 				ctx.Logger.Error("实盘前置校验失败，已拒绝下单", "strategy", signal.Strategy, "symbol", signal.Symbol, "error", err.Error())
 				ctx.fireSignalOrderRejected(req)
@@ -2252,7 +2252,8 @@ func findStrategyConfigForSignal(signal model.Signal) map[string]any {
 // live 在保存/加载侧如实保留，其真实交易所单由订单时实盘闸（signalLiveGate）
 // 拦截；这里是 paper 防线的最后一道。
 // direction 为信号方向（"LONG"/"SHORT"/"CLOSE"…），仅用于 BOTH 双向时的方向判定。
-func applyStrategyExecConfig(req *order.Request, cfg map[string]any, direction string) {
+func applyStrategyExecConfig(req *order.Request, cfg map[string]any, sig model.Signal) {
+	direction := string(sig.Direction)
 	// 策略配置 execution_mode=paper 时强制 paper 撮合：dry_run 下
 	// 真实交易所路径不会自动成交，信号单会永远停在 NEW。
 	if em, _ := cfg["execution_mode"].(string); em != "live" {
@@ -2288,6 +2289,19 @@ func applyStrategyExecConfig(req *order.Request, cfg map[string]any, direction s
 		}
 	default:
 		req.PositionSide = model.PositionLong
+	}
+	// 回踩挂 maker：收盘确认后不追价，按交叉根区间内的限价排队；超时撤单，
+	// 不做市价补（NoMarketFallback），宁可错过也不把 maker 打成 taker。
+	if craParams.EntryPullbackEnabled && sig.Price > 0 {
+		req.Price = sig.Price
+		req.OrderType = model.TypeLimit
+		tmo := craParams.EntryPullbackTimeoutSec
+		if tmo <= 0 {
+			tmo = 900
+		}
+		req.LimitTimeoutMs = int64(tmo) * 1000
+		req.NoMarketFallback = true
+		return
 	}
 	// post_only: 限价挂在信号价内侧 offset，成交按 maker 计费；超时由 LimitMarketTracker 撤单并市价补
 	if craParams.EntryOrderMode == "post_only" {
@@ -2506,7 +2520,7 @@ func (ctx *Context) closePositionFromSignal(signal model.Signal) {
 		// 与入场单同一配置语义：execution_mode 非 live 强制 paper；swap 策略
 		// 补 MarketType/杠杆/方向（此前按现货锁 base 钱包——查错钱包）。
 		if cfg := findStrategyConfigForSignal(signal); cfg != nil {
-			applyStrategyExecConfig(req, cfg, string(signal.Direction))
+			applyStrategyExecConfig(req, cfg, signal)
 			if err := ctx.requireLiveReady(cfg, signal.Symbol); err != nil {
 				ctx.Logger.Error("实盘前置校验失败，已拒绝下单", "strategy", signal.Strategy, "symbol", signal.Symbol, "error", err.Error())
 				ctx.fireSignalOrderRejected(req)

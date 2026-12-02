@@ -32,6 +32,12 @@ export const CRA_INDICATOR_PERIOD_OPTIONS: { value: CRAIndicatorPeriod; label: s
 export interface CRAParams {
   // ── 开仓设置 ──
   firstOrderPrice: number
+  // ── 进场挂单（回踩 maker）──
+  entryPullbackEnabled: boolean
+  /** 回踩位置：0=交叉根最低，100=最高（50=中位） */
+  entryPullbackRatio: number
+  /** 挂单有效时长（分钟），默认 15 = 一根 15m */
+  entryPullbackTimeoutMin: number
   firstOrderAmount: number
   firstOrderMultiplier: number
   tradeCountMode: 'single' | 'cycle'
@@ -112,6 +118,9 @@ export interface CRAParams {
 
 export const DEFAULT_CRA_PARAMS: CRAParams = {
   firstOrderPrice: 0,
+  entryPullbackEnabled: false,
+  entryPullbackRatio: 50,
+  entryPullbackTimeoutMin: 15,
   firstOrderAmount: 10,
   firstOrderMultiplier: 1,
   // L17：默认循环模式对齐后端（ParseCRAParams/DefaultSpot/DefaultContract
@@ -383,6 +392,51 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
             className={inputCls}
           />
           <div className="text-[10px] text-muted-foreground mt-1">0 或留空 = 市价开仓；大于 0 时价格到位才开首单</div>
+        </div>
+
+        <div className="rounded-lg border border-quant-border p-3 space-y-3">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={value.entryPullbackEnabled}
+              onChange={(e) => update('entryPullbackEnabled', e.target.checked)}
+              className="rounded"
+            />
+            回踩挂 maker（收盘确认后不追价）
+          </label>
+          <div className="text-[10px] text-muted-foreground">
+            金叉收盘确认后不市价追，改在交叉根区间内挂限价等回踩，成交按 maker 计费；超时未成交直接撤单、放弃本次信号。
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">回踩位置（0=最低 / 100=最高）</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={value.entryPullbackRatio}
+                onChange={(e) =>
+                  update('entryPullbackRatio', Math.min(100, Math.max(0, Number(e.target.value) || 0)))
+                }
+                disabled={!value.entryPullbackEnabled}
+                className={cn(inputCls, !value.entryPullbackEnabled && 'opacity-40')}
+              />
+              <div className="text-[10px] text-muted-foreground mt-1">50 = 交叉根中位（默认）</div>
+            </div>
+            <div>
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">挂单有效（分钟）</label>
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={value.entryPullbackTimeoutMin}
+                onChange={(e) => update('entryPullbackTimeoutMin', Math.max(1, Number(e.target.value) || 0))}
+                disabled={!value.entryPullbackEnabled}
+                className={cn(inputCls, !value.entryPullbackEnabled && 'opacity-40')}
+              />
+              <div className="text-[10px] text-muted-foreground mt-1">15 = 一根 15m</div>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-4">
@@ -968,6 +1022,9 @@ interface ApiMovingTPTier {
 
 interface ApiPayload {
   first_order_price: number
+  entry_pullback_enabled: boolean
+  entry_pullback_ratio: number
+  entry_pullback_timeout_sec: number
   first_order_amount: number
   first_order_multiplier: number
   trade_count_mode: 'single' | 'cycle'
@@ -1021,6 +1078,9 @@ interface ApiPayload {
 export function craParamsToApiPayload(p: CRAParams): ApiPayload {
   return {
     first_order_price: p.firstOrderPrice,
+    entry_pullback_enabled: p.entryPullbackEnabled,
+    entry_pullback_ratio: p.entryPullbackRatio / 100,
+    entry_pullback_timeout_sec: Math.round(p.entryPullbackTimeoutMin * 60),
     first_order_amount: p.firstOrderAmount,
     first_order_multiplier: p.firstOrderMultiplier,
     trade_count_mode: p.tradeCountMode,
@@ -1116,6 +1176,13 @@ export function apiPayloadToCraParams(payload: Partial<ApiPayload>): CRAParams {
   const detRef = { current: detectOpenIndicator(payload as Record<string, unknown>) }
   return {
     firstOrderPrice: payload.first_order_price ?? base.firstOrderPrice,
+    entryPullbackEnabled: payload.entry_pullback_enabled ?? base.entryPullbackEnabled,
+    entryPullbackRatio:
+      payload.entry_pullback_ratio != null ? payload.entry_pullback_ratio * 100 : base.entryPullbackRatio,
+    entryPullbackTimeoutMin:
+      payload.entry_pullback_timeout_sec != null
+        ? payload.entry_pullback_timeout_sec / 60
+        : base.entryPullbackTimeoutMin,
     firstOrderAmount: payload.first_order_amount ?? base.firstOrderAmount,
     firstOrderMultiplier: payload.first_order_multiplier ?? base.firstOrderMultiplier,
     tradeCountMode: payload.trade_count_mode ?? base.tradeCountMode,
