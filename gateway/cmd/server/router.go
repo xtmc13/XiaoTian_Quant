@@ -309,6 +309,7 @@ func registerConfigRoutes(api *gin.RouterGroup) {
 	private.GET("/dip-bot/state", handler.DipBotState)
 	private.POST("/dip-bot/close", handler.DipBotClose)
 	private.POST("/dip-bot/scan", handler.DipBotScan)
+	private.GET("/dip-bot/perception", handler.DipBotPerception)
 
 	// ── Martin / WallStreet Strategies ──
 	private.GET("/strategies/martin", handler.StrategyMartinList)

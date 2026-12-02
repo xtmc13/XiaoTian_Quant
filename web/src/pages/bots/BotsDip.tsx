@@ -106,8 +106,52 @@ interface DipState {
   stats: DipStats
 }
 
+interface DipTFView {
+  tf: string
+  trend: string
+  above_slow: boolean
+  slope_pct: number
+  rsi: number
+  atr_pct: number
+  vol_ratio: number
+  pos_in_range: number
+  change_pct: number
+  swing_high: number
+  swing_low: number
+  note: string
+}
+
+interface DipPerception {
+  symbol: string
+  price: number
+  tf: Record<string, DipTFView>
+  structure: string
+  regime: string
+  support: number
+  resistance: number
+  support_dist_pct: number
+  resistance_dist_pct: number
+  vol_state: string
+  btc_state: string
+  verdict: string
+  summary: string
+  updated_at: string
+}
+
 const inputCls =
   'w-full bg-quant-bg border border-quant-border rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-quant-gold/50'
+
+const trendCls = (t?: string) =>
+  t === '上升'
+    ? 'text-emerald-400'
+    : t === '下降'
+      ? 'text-red-400'
+      : t === '瀑布'
+        ? 'text-red-400 font-semibold'
+        : 'text-muted-foreground'
+
+const verdictCls = (v?: string) =>
+  v === '可候选' ? 'text-emerald-400' : v === '禁止' ? 'text-red-400' : 'text-amber-400'
 
 function fmt(v: number, d = 2) {
   return Number.isFinite(v) ? v.toFixed(d) : '--'
@@ -156,6 +200,7 @@ export function BotsDip() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
+  const [perc, setPerc] = useState<DipPerception[]>([])
 
   const load = useCallback(async () => {
     try {
@@ -171,11 +216,26 @@ export function BotsDip() {
     }
   }, [])
 
+  const loadPerc = useCallback(async () => {
+    try {
+      const resp: any = await api.get('/dip-bot/perception')
+      const d = resp?.data?.data ?? resp?.data ?? resp
+      setPerc(d?.perception ?? [])
+    } catch {
+      /* 感知层失败不影响主页面 */
+    }
+  }, [])
+
   useEffect(() => {
     load()
+    loadPerc()
     const t = setInterval(load, 15000)
-    return () => clearInterval(t)
-  }, [load])
+    const t2 = setInterval(loadPerc, 60000)
+    return () => {
+      clearInterval(t)
+      clearInterval(t2)
+    }
+  }, [load, loadPerc])
 
   const dirty = useMemo(() => {
     if (!data || !draft) return false
@@ -568,6 +628,73 @@ export function BotsDip() {
             </div>
           </SectionCard>
         </div>
+
+        {/* 感知层 */}
+        <SectionCard
+          title="盘面感知（本地分析）"
+          headerAction={
+            <span className="text-[11px] text-muted-foreground">
+              15m / 1h / 4h 结构 · 关键位 · 量能 · BTC 联动 · 60s 刷新
+            </span>
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-muted-foreground">
+                <tr className="border-b border-quant-border">
+                  <th className="text-left py-2">币种</th>
+                  <th className="text-center">15m</th>
+                  <th className="text-center">1h</th>
+                  <th className="text-center">4h</th>
+                  <th className="text-left pl-3">结构</th>
+                  <th className="text-right">支撑</th>
+                  <th className="text-right">压力</th>
+                  <th className="text-center pl-3">量能</th>
+                  <th className="text-left pl-3">BTC</th>
+                  <th className="text-left pl-3">结论</th>
+                </tr>
+              </thead>
+              <tbody>
+                {perc.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="py-3 text-muted-foreground">
+                      正在拉取多周期数据…
+                    </td>
+                  </tr>
+                )}
+                {perc.map((p) => (
+                  <tr key={p.symbol} className="border-b border-quant-border/50" title={p.summary}>
+                    <td className="py-2 font-medium">{p.symbol.replace('USDT', '')}</td>
+                    <td className={cn('text-center', trendCls(p.tf?.['15m']?.trend))}>{p.tf?.['15m']?.trend ?? '--'}</td>
+                    <td className={cn('text-center', trendCls(p.tf?.['1h']?.trend))}>{p.tf?.['1h']?.trend ?? '--'}</td>
+                    <td className={cn('text-center', trendCls(p.tf?.['4h']?.trend))}>{p.tf?.['4h']?.trend ?? '--'}</td>
+                    <td className="pl-3 text-muted-foreground">{p.structure}</td>
+                    <td className="text-right">
+                      {fmt(p.support, 4)}
+                      <span className="text-[10px] text-muted-foreground"> {p.support_dist_pct >= 0 ? '+' : ''}{fmt(p.support_dist_pct, 1)}%</span>
+                    </td>
+                    <td className="text-right">
+                      {fmt(p.resistance, 4)}
+                      <span className="text-[10px] text-muted-foreground"> +{fmt(p.resistance_dist_pct, 1)}%</span>
+                    </td>
+                    <td className="text-center pl-3">
+                      <span className={cn(p.vol_state === '放量' ? 'text-amber-400' : 'text-muted-foreground')}>
+                        {p.vol_state} {fmt(p.tf?.['1h']?.vol_ratio, 2)}x
+                      </span>
+                    </td>
+                    <td className="pl-3 text-muted-foreground">{p.btc_state}</td>
+                    <td className={cn('pl-3 font-medium', verdictCls(p.verdict))}>{p.verdict}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="text-[11px] text-muted-foreground leading-relaxed mt-2">
+            感知层在网关本地算完，不调用任何外部模型：三周期各自判定「上升 / 下降 / 震荡 / 瀑布」，合成结构一致性，
+            找 4h 区间与 1h 近端支撑压力，统计量能倍数，用 48 根 1h 收益相关性判断和 BTC 是同步还是背离。
+            结论只做准入过滤：瀑布或下跌趋势里 RSI 仍低 → 禁止接刀；震荡且贴近支撑、15m 已超卖 → 可候选；其余观察。悬停任意一行可看完整判读。
+          </div>
+        </SectionCard>
 
         {/* 扫描表 */}
         <SectionCard

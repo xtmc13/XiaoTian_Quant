@@ -130,3 +130,13 @@ func DipBotScan(c *gin.Context) {
 	// 只读：立即刷新信号表，不下单、不动持仓。真正的下单只由后台引擎在 enabled=true 时执行。
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"scan": dipbot.ScanTable(uid)}})
 }
+
+// DipBotPerception GET /api/dip-bot/perception
+// 本地多周期感知快照：15m/1h/4h 结构、关键位、量能、BTC 联动与结论。
+func DipBotPerception(c *gin.Context) {
+	uid, ok := dipBotUID(c)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"perception": dipbot.PerceiveAll(uid)}})
+}
