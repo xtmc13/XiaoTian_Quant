@@ -996,11 +996,41 @@ func (s *BaseCRAStrategy) isLongPreferred() bool {
 	return true
 }
 
+// macdCrossSide 当根 bar 的 MACD 交叉方向：柱由 ≤0 翻正=金叉做多，由 ≥0 翻负=死叉做空。
+// 与 openIndicatorsConfirmed 的 MACD 闸门同口径（MACDBullish/BearishWithTunables），
+// 保证"判方向"和"判放行"是同一次计算，不会互相打架。
+func (s *BaseCRAStrategy) macdCrossSide() (PositionSide, bool) {
+	p := s.params
+	mt := MACDTunables{Fast: p.MacdFast, Slow: p.MacdSlow, Signal: p.MacdSignal}
+	bars := s.indicatorBars(p.OpenMacdPeriod, mt.Slow+mt.Signal+2)
+	if len(bars) < mt.Slow+mt.Signal+2 {
+		// 暖机不足时 MACD 柱全是 0 边界值，会被误判成刚死叉，必须先等够根数。
+		return SideLong, false
+	}
+	if MACDBullishWithTunables(bars, mt) {
+		return SideLong, true
+	}
+	if MACDBearishWithTunables(bars, mt) {
+		return SideShort, true
+	}
+	return SideLong, false
+}
+
 func (s *BaseCRAStrategy) resolveContractSide() PositionSide {
 	switch s.params.Direction {
 	case "short":
 		return SideShort
 	case "dual":
+		// 双向：方向就由当根 MACD 交叉决定——金叉做多、死叉做空（2026-12-02 还原）。
+		// 修前这里先用 EMA20 锁方向、再要求 MACD 与之同向，等于把"价格在 EMA20
+		// 上方时的金叉"（本该做多）判成做空而拦掉，约一半交叉被静默吃掉。
+		if s.params.OpenMacdEnabled {
+			if side, ok := s.macdCrossSide(); ok {
+				return side
+			}
+		}
+		// 当根没有交叉：沿用 EMA20 偏好，仅供价格锁/展示使用（此根 MACD 闸门
+		// 本身就不会放行，不存在"用错方向开仓"的风险）。
 		if s.isLongPreferred() {
 			return SideLong
 		}
@@ -1236,6 +1266,12 @@ func (s *BaseCRAStrategy) openIndicatorsConfirmed(side PositionSide) bool {
 	// 不做趋势 EMA 前置、不用突破/DIF 拐头替代金叉——用户明确"前面不要加任何拦截"。
 	if p.OpenMacdEnabled {
 		bars := s.indicatorBars(p.OpenMacdPeriod, macdMin)
+		if len(bars) < macdMin {
+			// 暖机不足：MACD 柱全为 0 边界值，"0 翻正/翻负"会被误当成真交叉，
+			// 宁可等够根数也不在重启瞬间用假信号开仓。
+			s.setGateBlock("macd_warmup")
+			return false
+		}
 		if !IndicatorConfirmedWithTunables(bars, true, p.OpenMacdPeriod, "macd", side, macd, ema) {
 			s.setGateBlock("macd_cross")
 			return false
