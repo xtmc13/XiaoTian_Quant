@@ -209,6 +209,7 @@ func syncEntries(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 				updateEntryStatus(e.ID, "filled", "")
 				applyFill(userID, cfg, e.Symbol, e.Price, e.Qty, e.Price*e.Qty*cfg.FeePct)
 				addEvent(userID, "trade", e.Symbol, fmt.Sprintf("[模拟] 阶梯买入成交 @%.6g 数量 %.6g", e.Price, e.Qty))
+				cancelSiblingEntries(userID, cfg, ad, e.Symbol, e.ID)
 			}
 			continue
 		}
@@ -238,10 +239,29 @@ func syncEntries(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 			updateEntryStatus(e.ID, "filled", "")
 			applyFill(userID, cfg, e.Symbol, px, qty, quote*cfg.FeePct)
 			addEvent(userID, "trade", e.Symbol, fmt.Sprintf("阶梯买入成交 @%.6g 数量 %.6g", px, qty))
+			cancelSiblingEntries(userID, cfg, ad, e.Symbol, e.ID)
 		} else {
 			updateEntryStatus(e.ID, "cancelled", "")
 			addEvent(userID, "info", e.Symbol, "挂单已被交易所取消/未成交")
 		}
+	}
+}
+
+// cancelSiblingEntries 成交一档后撤掉同币其余挂单：三档同时挂着会占满
+// max_positions 名额，等它们自然过期既浪费时间又制造「超时」噪音。
+func cancelSiblingEntries(userID int64, cfg Config, ad *adapter.BinanceAdapter, symbol, keepID string) {
+	for _, e := range pendingEntries(userID) {
+		if e.Symbol != symbol || e.ID == keepID {
+			continue
+		}
+		if ad != nil && e.OrderID != "" {
+			if _, err := ad.CancelOrder(e.Symbol, e.OrderID); err != nil {
+				addEvent(userID, "error", e.Symbol, "撤剩余档失败: "+err.Error())
+				continue
+			}
+		}
+		updateEntryStatus(e.ID, "cancelled", "")
+		addEvent(userID, "info", e.Symbol, fmt.Sprintf("已成交一档，撤掉同批剩余档 @%.6g", e.Price))
 	}
 }
 
