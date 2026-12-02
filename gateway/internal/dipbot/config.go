@@ -114,7 +114,7 @@ func DefaultConfig() Config {
 		AutoMinRangePct:  1.5,
 		AutoMinDepth:     10000,
 		AutoMaxZeroVol:   0.25,
-		AutoExclude:      []string{"NVDAB", "GOOGLB", "SOXSB", "CBRSB", "FLNCB", "AAPLB", "MSFTB", "TSLAB", "AMZNB", "METAB", "NFLXB", "SPYB", "SKHYB", "XAUT", "PAXG", "USDC", "FDUSD", "TUSD", "DAI", "USD1", "RLUSD", "USDE", "BUSD", "EUR"},
+		AutoExclude:      []string{"NVDAB", "GOOGLB", "SOXSB", "CBRSB", "FLNCB", "AAPLB", "MSFTB", "TSLAB", "AMZNB", "METAB", "NFLXB", "SPYB", "SKHYB", "ANTB", "SOXLB", "SNDKB", "SPCXB", "CRCLB", "MSTRB", "KORUB", "XAUT", "PAXG", "USDC", "FDUSD", "TUSD", "DAI", "USD1", "RLUSD", "USDE", "BUSD", "EUR"},
 		FeePct:           0.001,
 	}
 }
