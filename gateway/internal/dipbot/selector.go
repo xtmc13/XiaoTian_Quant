@@ -66,6 +66,13 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 			excluded[x] = true
 		}
 	}
+	pinned := map[string]bool{}
+	for _, x := range cfg.AutoPin {
+		x = strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(x)), "USDT")
+		if x != "" {
+			pinned[x] = true
+		}
+	}
 	seen := map[string]bool{}
 	cands := make([]string, 0, len(raw))
 	for _, s := range raw {
@@ -86,6 +93,7 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 	type cand struct {
 		sym string
 		ret float64
+		pin bool
 	}
 	pool := make([]cand, 0, len(cands))
 	limit := len(cands)
@@ -103,6 +111,14 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 		}
 		var qv float64
 		hi, lo := 0.0, 0.0
+		hs := make([]float64, 0, len(kl))
+		ls := make([]float64, 0, len(kl))
+		cs := make([]float64, 0, len(kl))
+		for _, b := range kl {
+			hs = append(hs, toF(b["high"]))
+			ls = append(ls, toF(b["low"]))
+			cs = append(cs, toF(b["close"]))
+		}
 		for _, b := range kl[len(kl)-n:] {
 			qv += toF(b["volume"]) * toF(b["close"])
 			if h := toF(b["high"]); h > hi {
@@ -140,12 +156,52 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 		if prev <= 0 || cur <= 0 {
 			continue
 		}
-		pool = append(pool, cand{sym: s, ret: (cur/prev - 1) * 100})
+		ret := (cur/prev - 1) * 100
+		pin := pinned[strings.TrimSuffix(s, "USDT")]
+		// 起步带：涨幅太小=还没启动；涨幅过大=已到末段，追进去就是接盘。
+		// 固定必选的币跳过这条，只受流动性/深度/零成交约束。
+		if !pin && cfg.AutoMinChangePct > 0 && ret < cfg.AutoMinChangePct {
+			continue
+		}
+		if !pin && cfg.AutoMaxChangePct > 0 && ret > cfg.AutoMaxChangePct {
+			continue
+		}
+		// 离均线太远说明已经拉飞，回踩概率高但止损也远；用 ATR 归一化比较。
+		if !pin && cfg.AutoMaxExtAtr > 0 {
+			e20 := ema(cs, 20)
+			a14 := atr(hs, ls, cs, 14)
+			if e20 > 0 && a14 > 0 && (cur-e20)/a14 > cfg.AutoMaxExtAtr {
+				continue
+			}
+		}
+		// 量能要跟上：近 24h 成交额 / 前 7 日日均。横盘突然放量=起步特征。
+		if !pin && cfg.AutoMinVolSurge > 0 && len(kl) >= 192 {
+			var qv7 float64
+			for _, b := range kl[len(kl)-192 : len(kl)-n] {
+				qv7 += toF(b["volume"]) * toF(b["close"])
+			}
+			avg7 := qv7 / 7
+			if avg7 > 0 && qv/avg7 < cfg.AutoMinVolSurge {
+				continue
+			}
+		}
+		pool = append(pool, cand{sym: s, ret: ret, pin: pin})
 	}
 	if len(pool) == 0 {
+		// 全市场都不满足（比如横盘日没人涨）：沿用上一轮池子，
+		// 别静默切回手写名单 —— 那会让机器人突然去买一批完全无关的大盘币。
+		selMu.Lock()
+		keep := append([]string(nil), selList...)
+		selMu.Unlock()
+		if len(keep) > 0 {
+			return keep, "auto-sticky"
+		}
 		return cfg.Symbols, "auto-fallback"
 	}
 	sort.SliceStable(pool, func(i, j int) bool {
+		if pool[i].pin != pool[j].pin {
+			return pool[i].pin
+		}
 		switch cfg.AutoRank {
 		case "none":
 			return i < j
