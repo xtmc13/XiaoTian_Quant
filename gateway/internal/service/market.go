@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -96,6 +97,41 @@ func (m *MarketDataService) FetchKlines(symbol, interval string, limit int) ([]m
 	m.mu.Unlock()
 
 	return klines, nil
+}
+
+// GetDepthUsdt 返回买卖前 limit 档的累计名义金额（USDT），用于池子的流动性复核。
+func (m *MarketDataService) GetDepthUsdt(symbol string, limit int) (bid, ask float64, err error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	u := fmt.Sprintf("https://api.binance.com/api/v3/depth?symbol=%s&limit=%d", symbol, limit)
+	resp, err := m.httpClient.Get(u)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, 0, err
+	}
+	var raw struct {
+		Bids [][2]string `json:"bids"`
+		Asks [][2]string `json:"asks"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return 0, 0, err
+	}
+	for _, b := range raw.Bids {
+		q, _ := strconv.ParseFloat(b[0], 64)
+		amt, _ := strconv.ParseFloat(b[1], 64)
+		bid += q * amt
+	}
+	for _, a := range raw.Asks {
+		q, _ := strconv.ParseFloat(a[0], 64)
+		amt, _ := strconv.ParseFloat(a[1], 64)
+		ask += q * amt
+	}
+	return bid, ask, nil
 }
 
 // GetTicker fetches 24hr ticker for a symbol.
@@ -285,4 +321,3 @@ func sqrt(x float64) float64 {
 	}
 	return r
 }
-

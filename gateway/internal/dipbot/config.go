@@ -55,12 +55,15 @@ type Config struct {
 
 	// 自动选币：直接吃项目内置选币器（pairlist）的名单，不用手写 symbols。
 	// 取不到名单时自动回退 Symbols，机器人不会因选币失败停摆。
-	AutoSymbols     bool    `json:"auto_symbols"`
-	AutoSymbolsTop  int     `json:"auto_symbols_top"`
-	AutoMinQuoteVol float64 `json:"auto_min_quote_vol"` // 24h 成交额下限（USDT），过滤薄盘
-	AutoMinBars     int     `json:"auto_min_bars"`      // 1h 最少历史根数，过滤刚上线的新币
-	AutoRank        string  `json:"auto_rank"`          // gainers=24h涨幅榜 / losers=跌幅榜 / none=不排序
-	AutoMinRangePct float64 `json:"auto_min_range_pct"` // 24h (高-低)/低 下限%，剔掉横成一条线的稳定币/RWA
+	AutoSymbols     bool     `json:"auto_symbols"`
+	AutoSymbolsTop  int      `json:"auto_symbols_top"`
+	AutoMinQuoteVol float64  `json:"auto_min_quote_vol"`  // 24h 成交额下限（USDT），过滤薄盘
+	AutoMinBars     int      `json:"auto_min_bars"`       // 1h 最少历史根数，过滤刚上线的新币
+	AutoRank        string   `json:"auto_rank"`           // gainers=24h涨幅榜 / losers=跌幅榜 / none=不排序
+	AutoMinRangePct float64  `json:"auto_min_range_pct"`  // 24h (高-低)/低 下限%，剔掉横成一条线的稳定币/RWA
+	AutoMinDepth    float64  `json:"auto_min_depth_usdt"` // 买卖前5档合计名义 ≥ 该值（USDT）
+	AutoMaxZeroVol  float64  `json:"auto_max_zero_vol"`   // 7 天内零成交K线占比上限，超了视为代币化股票/僵尸币
+	AutoExclude     []string `json:"auto_exclude"`        // 永久排除的基础币（代币化股票等）
 
 	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
 }
@@ -109,6 +112,9 @@ func DefaultConfig() Config {
 		AutoMinBars:      200,
 		AutoRank:         "gainers",
 		AutoMinRangePct:  1.5,
+		AutoMinDepth:     10000,
+		AutoMaxZeroVol:   0.25,
+		AutoExclude:      []string{"NVDAB", "GOOGLB", "SOXSB", "CBRSB", "FLNCB", "AAPLB", "MSFTB", "TSLAB", "AMZNB", "METAB", "NFLXB", "SPYB", "XAUT", "PAXG", "USDC", "FDUSD", "TUSD", "DAI", "USD1", "RLUSD", "USDE", "BUSD", "EUR"},
 		FeePct:           0.001,
 	}
 }
@@ -218,6 +224,12 @@ func (c *Config) Normalize() {
 	case "gainers", "losers", "none":
 	default:
 		c.AutoRank = "gainers"
+	}
+	if c.AutoMinDepth < 0 {
+		c.AutoMinDepth = 0
+	}
+	if c.AutoMaxZeroVol <= 0 || c.AutoMaxZeroVol > 1 {
+		c.AutoMaxZeroVol = 0.25
 	}
 	if c.AutoMinRangePct < 0 {
 		c.AutoMinRangePct = 0

@@ -25,15 +25,15 @@ type Balance struct {
 
 // Position represents an open position.
 type Position struct {
-	ID             string
-	Symbol         string
-	Side           string
-	Quantity       float64
-	AvgEntryPrice  float64
-	CurrentPrice   float64
-	UnrealizedPnL  float64
-	CostBasis      float64
-	OpenedAt       time.Time
+	ID            string
+	Symbol        string
+	Side          string
+	Quantity      float64
+	AvgEntryPrice float64
+	CurrentPrice  float64
+	UnrealizedPnL float64
+	CostBasis     float64
+	OpenedAt      time.Time
 }
 
 // AccountService manages multiple exchange accounts.

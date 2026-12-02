@@ -45,6 +45,9 @@ interface DipConfig {
   ema_slow: number
   auto_symbols: boolean
   auto_symbols_top: number
+  auto_min_depth_usdt?: number
+  auto_max_zero_vol?: number
+  auto_exclude?: string[]
 }
 
 interface DipPosition {
@@ -505,6 +508,25 @@ export function BotsDip() {
                     {data?.symbol_pool?.note && (
                       <span className="text-red-400">{data.symbol_pool.note}</span>
                     )}
+                    <span className="text-muted-foreground">盘口≥</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={cfg.auto_min_depth_usdt ?? 10000}
+                      onChange={(e) => patch({ auto_min_depth_usdt: Number(e.target.value) })}
+                      className="w-20 bg-quant-bg border border-quant-border rounded-lg px-2 py-1 text-xs"
+                    />
+                    <span className="text-muted-foreground">U · 零成交≤</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={cfg.auto_max_zero_vol ?? 0.25}
+                      onChange={(e) => patch({ auto_max_zero_vol: Number(e.target.value) })}
+                      className="w-16 bg-quant-bg border border-quant-border rounded-lg px-2 py-1 text-xs"
+                    />
                   </div>
                 )}
                 <textarea
@@ -522,9 +544,28 @@ export function BotsDip() {
                   className={cn(inputCls, 'font-mono', cfg.auto_symbols && 'opacity-40')}
                 />
                 {cfg.auto_symbols && (
-                  <div className="text-[10px] text-muted-foreground mt-1">
-                    自动模式下手写名单只做兜底：选币器取不到名单时才会用它。
-                  </div>
+                  <>
+                    <div className="text-[10px] text-muted-foreground mt-1">
+                      自动模式下手写名单只做兜底：选币器取不到名单时才会用它。
+                    </div>
+                    <div className="mt-2">
+                      <label className="text-[11px] text-muted-foreground mb-1 block">
+                        永久排除（基础币，逗号分隔·代币化股票/稳定币）
+                      </label>
+                      <input
+                        value={(cfg.auto_exclude ?? []).join(', ')}
+                        onChange={(e) =>
+                          patch({
+                            auto_exclude: e.target.value
+                              .split(/[,，\s]+/)
+                              .map((x) => x.trim().toUpperCase())
+                              .filter(Boolean),
+                          })
+                        }
+                        className={cn(inputCls, 'font-mono')}
+                      />
+                    </div>
+                  </>
                 )}
               </div>
 

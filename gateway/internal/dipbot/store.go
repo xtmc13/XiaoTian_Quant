@@ -130,6 +130,8 @@ func LoadConfig(userID int64) (Config, error) {
 			cfg.AutoMinQuoteVol, cfg.AutoMinBars = d.AutoMinQuoteVol, d.AutoMinBars
 			cfg.AutoRank = d.AutoRank
 			cfg.AutoMinRangePct = d.AutoMinRangePct
+			cfg.AutoMinDepth, cfg.AutoMaxZeroVol = d.AutoMinDepth, d.AutoMaxZeroVol
+			cfg.AutoExclude = d.AutoExclude
 		}
 		if _, ok := probe["trend_entries"]; !ok {
 			d := DefaultConfig()

@@ -26,17 +26,17 @@ type BacktestConfig struct {
 
 // BacktestResult holds the results of a backtest.
 type BacktestResult struct {
-	InitialBalance  float64              `json:"initial_balance"`
-	FinalEquity     float64              `json:"final_equity"`
-	TotalReturnPct  float64              `json:"total_return_pct"`
-	MaxDrawdownPct  float64              `json:"max_drawdown_pct"`
-	SharpeRatio     float64              `json:"sharpe_ratio"`
-	WinRatePct      float64              `json:"win_rate_pct"`
-	ProfitFactor    float64              `json:"profit_factor"`
-	TotalTrades     int                  `json:"total_trades"`
-	EquityCurve     []map[string]float64 `json:"equity_curve"`
-	Trades          []map[string]any     `json:"trades"`
-	Simulated       bool                 `json:"simulated"` // true if using generated data (no real klines)
+	InitialBalance float64              `json:"initial_balance"`
+	FinalEquity    float64              `json:"final_equity"`
+	TotalReturnPct float64              `json:"total_return_pct"`
+	MaxDrawdownPct float64              `json:"max_drawdown_pct"`
+	SharpeRatio    float64              `json:"sharpe_ratio"`
+	WinRatePct     float64              `json:"win_rate_pct"`
+	ProfitFactor   float64              `json:"profit_factor"`
+	TotalTrades    int                  `json:"total_trades"`
+	EquityCurve    []map[string]float64 `json:"equity_curve"`
+	Trades         []map[string]any     `json:"trades"`
+	Simulated      bool                 `json:"simulated"` // true if using generated data (no real klines)
 }
 
 var (
@@ -132,7 +132,7 @@ func (bs *BacktestService) Run(config BacktestConfig, klines []map[string]any) *
 			peak = eq
 		}
 		equityCurve = append(equityCurve, map[string]float64{
-			"time":  float64(times[i]),
+			"time":   float64(times[i]),
 			"equity": store.RoundFloat(eq, 2),
 		})
 	}
@@ -218,17 +218,17 @@ func (bs *BacktestService) Run(config BacktestConfig, klines []map[string]any) *
 	}
 
 	return &BacktestResult{
-		InitialBalance:  config.InitialBalance,
-		FinalEquity:     store.RoundFloat(finalEquity, 2),
-		TotalReturnPct:  store.RoundFloat(totalReturnPct, 2),
-		MaxDrawdownPct:  store.RoundFloat(maxDD, 2),
-		SharpeRatio:     store.RoundFloat(sharpe, 3),
-		WinRatePct:      store.RoundFloat(winRate, 1),
-		ProfitFactor:    store.RoundFloat(profitFactor, 2),
-		TotalTrades:     sellTrades,
-		EquityCurve:     equityCurve,
-		Trades:          trades,
-		Simulated:       simulated,
+		InitialBalance: config.InitialBalance,
+		FinalEquity:    store.RoundFloat(finalEquity, 2),
+		TotalReturnPct: store.RoundFloat(totalReturnPct, 2),
+		MaxDrawdownPct: store.RoundFloat(maxDD, 2),
+		SharpeRatio:    store.RoundFloat(sharpe, 3),
+		WinRatePct:     store.RoundFloat(winRate, 1),
+		ProfitFactor:   store.RoundFloat(profitFactor, 2),
+		TotalTrades:    sellTrades,
+		EquityCurve:    equityCurve,
+		Trades:         trades,
+		Simulated:      simulated,
 	}
 }
 

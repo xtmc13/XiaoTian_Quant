@@ -59,11 +59,21 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 		selMu.Unlock()
 		return cfg.Symbols, "auto-fallback"
 	}
+	excluded := map[string]bool{}
+	for _, x := range cfg.AutoExclude {
+		x = strings.ToUpper(strings.TrimSpace(strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(x)), "USDT")))
+		if x != "" {
+			excluded[x] = true
+		}
+	}
 	seen := map[string]bool{}
 	cands := make([]string, 0, len(raw))
 	for _, s := range raw {
 		s = strings.ToUpper(strings.TrimSpace(s))
 		if s == "" || !strings.HasSuffix(s, "USDT") || seen[s] {
+			continue
+		}
+		if excluded[strings.TrimSuffix(s, "USDT")] {
 			continue
 		}
 		seen[s] = true
@@ -110,6 +120,21 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 		if cfg.AutoMinQuoteVol > 0 && qv < cfg.AutoMinQuoteVol {
 			continue
 		}
+		// 代币化股票休市时整段 0 成交，加密原生币 7x24 几乎不会。
+		// 用 168 根（7 天）零量占比识别，不必维护黑名单。
+		win7 := 168
+		if len(kl) < win7 {
+			win7 = len(kl)
+		}
+		zero := 0
+		for _, b := range kl[len(kl)-win7:] {
+			if toF(b["volume"]) <= 0 {
+				zero++
+			}
+		}
+		if float64(zero)/float64(win7) > cfg.AutoMaxZeroVol {
+			continue
+		}
 		prev := toF(kl[len(kl)-1-n]["close"])
 		cur := toF(kl[len(kl)-1]["close"])
 		if prev <= 0 || cur <= 0 {
@@ -130,12 +155,44 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 			return pool[i].ret > pool[j].ret
 		}
 	})
+	// 粘性：上一轮已入选、且仍在 pool 前 2N 名内的币优先保留。
+	// 否则排名每小时抖一位就会把已挂的阶梯单撤掉，白白折腾手续费和成交机会。
+	selMu.Lock()
+	prev := append([]string(nil), selList...)
+	selMu.Unlock()
+	rank := make(map[string]int, len(pool))
+	for i, c := range pool {
+		rank[c.sym] = i
+	}
 	out := make([]string, 0, top)
-	for _, c := range pool {
-		out = append(out, c.sym)
+	taken := map[string]bool{}
+	accept := func(sym string) bool {
+		if taken[sym] {
+			return false
+		}
+		if cfg.AutoMinDepth > 0 {
+			bid, ask, err := market().GetDepthUsdt(sym, 5)
+			if err == nil && bid+ask < cfg.AutoMinDepth {
+				return false
+			}
+		}
+		taken[sym] = true
+		out = append(out, sym)
+		return true
+	}
+	for _, s := range prev {
 		if len(out) >= top {
 			break
 		}
+		if i, ok := rank[s]; ok && i < top*2 {
+			accept(s)
+		}
+	}
+	for _, c := range pool {
+		if len(out) >= top {
+			break
+		}
+		accept(c.sym)
 	}
 	if len(out) == 0 {
 		return cfg.Symbols, "auto-fallback"
