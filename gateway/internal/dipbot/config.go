@@ -1,0 +1,149 @@
+package dipbot
+
+import "strings"
+
+// 现货抄底机器人：配置与默认值。
+// 设计原则：只做多、只做现货、不用杠杆；阶梯限价接针（maker），
+// 出场按 分批止盈 + 移动止盈 + 硬止损 + 最长持有 四道闸。
+
+// Config 是单个用户的抄底机器人配置，整块以 JSONB 落库。
+type Config struct {
+	Enabled  bool     `json:"enabled"`
+	DryRun   bool     `json:"dry_run"` // true=模拟撮合，false=真实下单
+	Symbols  []string `json:"symbols"`
+	Interval string   `json:"interval"` // 信号 K 线周期，默认 1h
+
+	BudgetPerSymbol  float64   `json:"budget_per_symbol"` // 单个币种总投入（USDT），按阶梯均分
+	MaxPositions     int       `json:"max_positions"`
+	LadderPcts       []float64 `json:"ladder_pcts"`   // 相对信号收盘价的下跌百分比，如 [0.2,1.2,2.5]
+	OrderTTLMin      int       `json:"order_ttl_min"` // 挂单有效期
+	CooldownMin      int       `json:"cooldown_min"`  // 同一币种两次开仓的最小间隔
+	MaxEntriesPerDay int       `json:"max_entries_per_day"`
+	ScanIntervalSec  int       `json:"scan_interval_sec"`
+
+	TP1Pct   float64 `json:"tp1_pct"`
+	TP2Pct   float64 `json:"tp2_pct"`
+	TP1Ratio float64 `json:"tp1_ratio"` // 第一批止盈卖出比例
+	StopPct  float64 `json:"stop_pct"`
+
+	TrailStartPct    float64 `json:"trail_start_pct"`
+	TrailCallbackPct float64 `json:"trail_callback_pct"`
+	MaxHoldHours     int     `json:"max_hold_hours"`
+
+	DDPct           float64 `json:"dd_pct"` // 距 24 根高点回撤
+	RSIMax          float64 `json:"rsi_max"`
+	VolMult         float64 `json:"vol_mult"`
+	MinScore        int     `json:"min_score"`
+	RequireAboveEma bool    `json:"require_above_ema"`
+
+	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
+}
+
+// DefaultConfig 返回保守的默认参数：模拟盘、10 个主流币、单币 100U 三档。
+func DefaultConfig() Config {
+	return Config{
+		Enabled:          false,
+		DryRun:           true,
+		Symbols:          []string{"BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT"},
+		Interval:         "1h",
+		BudgetPerSymbol:  100,
+		MaxPositions:     3,
+		LadderPcts:       []float64{0.2, 1.2, 2.5},
+		OrderTTLMin:      60,
+		CooldownMin:      120,
+		MaxEntriesPerDay: 6,
+		ScanIntervalSec:  300,
+		TP1Pct:           1.2,
+		TP2Pct:           2.5,
+		TP1Ratio:         0.5,
+		StopPct:          5,
+		TrailStartPct:    1.0,
+		TrailCallbackPct: 0.6,
+		MaxHoldHours:     72,
+		DDPct:            4,
+		RSIMax:           30,
+		VolMult:          2.0,
+		MinScore:         2,
+		RequireAboveEma:  false,
+		FeePct:           0.001,
+	}
+}
+
+// Normalize 兜住前端可能给出的空值/越界值，保证引擎不会因坏配置炸掉。
+func (c *Config) Normalize() {
+	d := DefaultConfig()
+	if len(c.Symbols) == 0 {
+		c.Symbols = d.Symbols
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(c.Symbols))
+	for _, s := range c.Symbols {
+		s = strings.ToUpper(strings.TrimSpace(s))
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	c.Symbols = out
+	if c.Interval == "" {
+		c.Interval = d.Interval
+	}
+	if c.BudgetPerSymbol <= 0 {
+		c.BudgetPerSymbol = d.BudgetPerSymbol
+	}
+	if c.MaxPositions <= 0 {
+		c.MaxPositions = d.MaxPositions
+	}
+	if len(c.LadderPcts) == 0 {
+		c.LadderPcts = d.LadderPcts
+	}
+	if c.OrderTTLMin <= 0 {
+		c.OrderTTLMin = d.OrderTTLMin
+	}
+	if c.CooldownMin < 0 {
+		c.CooldownMin = d.CooldownMin
+	}
+	if c.MaxEntriesPerDay <= 0 {
+		c.MaxEntriesPerDay = d.MaxEntriesPerDay
+	}
+	if c.ScanIntervalSec < 30 {
+		c.ScanIntervalSec = d.ScanIntervalSec
+	}
+	if c.TP1Pct <= 0 {
+		c.TP1Pct = d.TP1Pct
+	}
+	if c.TP2Pct <= 0 {
+		c.TP2Pct = d.TP2Pct
+	}
+	if c.TP1Ratio <= 0 || c.TP1Ratio >= 1 {
+		c.TP1Ratio = d.TP1Ratio
+	}
+	if c.StopPct <= 0 {
+		c.StopPct = d.StopPct
+	}
+	if c.TrailStartPct <= 0 {
+		c.TrailStartPct = d.TrailStartPct
+	}
+	if c.TrailCallbackPct <= 0 {
+		c.TrailCallbackPct = d.TrailCallbackPct
+	}
+	if c.MaxHoldHours <= 0 {
+		c.MaxHoldHours = d.MaxHoldHours
+	}
+	if c.DDPct <= 0 {
+		c.DDPct = d.DDPct
+	}
+	if c.RSIMax <= 0 || c.RSIMax >= 60 {
+		c.RSIMax = d.RSIMax
+	}
+	if c.VolMult <= 0 {
+		c.VolMult = d.VolMult
+	}
+	if c.MinScore < 1 || c.MinScore > 4 {
+		c.MinScore = d.MinScore
+	}
+	if c.FeePct <= 0 || c.FeePct > 0.01 {
+		c.FeePct = d.FeePct
+	}
+}

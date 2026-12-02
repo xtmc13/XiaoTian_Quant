@@ -303,6 +303,13 @@ func registerConfigRoutes(api *gin.RouterGroup) {
 	private.POST("/ai-robot/config", handler.AIRobotConfigSave)
 	private.GET("/ai-robot/models", handler.AIRobotModels)
 
+	// ── 现货抄底机器人（Dip Buy Bot）──
+	private.GET("/dip-bot/config", handler.DipBotConfigGet)
+	private.PUT("/dip-bot/config", handler.DipBotConfigSave)
+	private.GET("/dip-bot/state", handler.DipBotState)
+	private.POST("/dip-bot/close", handler.DipBotClose)
+	private.POST("/dip-bot/scan", handler.DipBotScan)
+
 	// ── Martin / WallStreet Strategies ──
 	private.GET("/strategies/martin", handler.StrategyMartinList)
 	private.POST("/strategies/martin", handler.StrategyMartinCreate)

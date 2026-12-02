@@ -66,6 +66,7 @@ const SmartMoneyPage = lazyPage(() => import('./pages/SmartMoneyPage'), 'SmartMo
 const DCABots = lazyPage(() => import('./pages/DCABots'), 'DCABots')
 const LayeredMartinBots = lazyPage(() => import('./pages/LayeredMartinBots'), 'LayeredMartinBots')
 const BotsCombo = lazyPage(() => import('./pages/bots/BotsCombo'), 'BotsCombo')
+const BotsDip = lazyPage(() => import('./pages/bots/BotsDip'), 'BotsDip')
 const CreateStrategyPage = lazyPage(() => import('./pages/CreateStrategyPage'), 'CreateStrategyPage')
 const TradingSpot = lazyPage(() => import('./pages/trading/TradingSpot'), 'TradingSpot')
 const TradingContract = lazyPage(() => import('./pages/trading/TradingContract'), 'TradingContract')
@@ -173,6 +174,7 @@ function DocumentTitle() {
     '/ai/tensorboard': 'TensorBoard - 小天量化',
     '/ai/discussion-room': 'AI 讨论室 - 小天量化',
     '/bots/signal': '信号机器人 - 小天量化',
+    '/bots/dip': '现货抄底机器人 - 小天量化',
     '/bots/ai': 'AI机器人 - 小天量化',
     '/arbitrage/cross': '跨所套利 - 小天量化',
     '/arbitrage/triangular': '币种套利 - 小天量化',
@@ -514,6 +516,14 @@ export default function App() {
                     element={
                       <PageShell>
                         <BotsAI />
+                      </PageShell>
+                    }
+                  />
+                  <Route
+                    path="/bots/dip"
+                    element={
+                      <PageShell>
+                        <BotsDip />
                       </PageShell>
                     }
                   />

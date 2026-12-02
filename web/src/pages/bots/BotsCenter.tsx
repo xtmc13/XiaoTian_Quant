@@ -937,6 +937,12 @@ export function BotsCenter() {
           {/* AI 相关入口（AI 研究导航组已精简，入口迁入机器人中心） */}
           <span className="ml-auto flex items-center gap-2">
             <button
+              onClick={() => navigate('/bots/dip')}
+              className="px-3 py-1.5 rounded-full text-xs text-quant-gold border border-quant-gold/40 hover:bg-quant-gold/10 transition-colors"
+            >
+              现货抄底机器人 →
+            </button>
+            <button
               onClick={() => navigate('/bots/ai')}
               className="px-3 py-1.5 rounded-full text-xs text-muted-foreground border border-quant-border hover:text-foreground transition-colors"
             >
