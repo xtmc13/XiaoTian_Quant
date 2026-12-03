@@ -42,9 +42,9 @@ func initExitEngine() {
 	acked, err := client.WatchSymbols(wctx, symbols)
 	wcancel()
 	if err != nil {
-		log.Printf("[exit-engine] WARN watch symbols failed: " + err.Error())
+		log.Printf("[exit-engine] WARN watch symbols failed: %v", err)
 	} else {
-		log.Printf("[exit-engine] watching " + strings.Join(acked, ",") + " (feed status: pending)")
+		log.Printf("[exit-engine] watching %s (feed status: pending)", strings.Join(acked, ","))
 	}
 	cra.SetExitJudge(client)
 	log.Printf("[exit-engine] enabled: tick-level TP/SL judged by Rust at %s", endpoint)
