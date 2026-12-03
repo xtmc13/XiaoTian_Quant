@@ -720,8 +720,19 @@ func placeLadder(userID int64, cfg Config, ad *adapter.BinanceAdapter, sig signa
 			DryRun:    cfg.DryRun || ad == nil,
 			ExpiresAt: time.Now().Add(time.Duration(cfg.OrderTTLMin) * time.Minute),
 		}
+		orderType := "LIMIT"
 		if ad != nil {
-			resp, err := ad.PlaceOrder(sig.Symbol, "BUY", "LIMIT", price, qty)
+			// 实盘一律 post-only：价格压在买一（或更低），保证只做 maker；
+			// 万一挂价已经高于卖一，LIMIT_MAKER 会被交易所直接拒，不会变成吃单。
+			orderType = "LIMIT_MAKER"
+			if tk, terr := ad.GetTicker(sig.Symbol); terr == nil {
+				if bid := toF(tk["bidPrice"]); bid > 0 && price > bid {
+					price = bid
+				}
+			}
+		}
+		if ad != nil {
+			resp, err := ad.PlaceOrder(sig.Symbol, "BUY", orderType, price, qty)
 			if err != nil {
 				addEvent(userID, "error", sig.Symbol, fmt.Sprintf("挂单失败 @%.6g: %v", price, err))
 				continue

@@ -388,9 +388,14 @@ func (b *BinanceAdapter) PlaceOrder(symbol, side, orderType string, price, quant
 	if id := firstClientOrderID(clientOrderID); id != "" {
 		params.Set("newClientOrderId", id)
 	}
-	if orderType == "LIMIT" {
+	// LIMIT_MAKER = post-only：只会挂单、绝不吃单，被动成交才拿 maker 费率；
+	// 若价格会立即成交，交易所直接拒单（这正是我们要的，宁可不下单也不吃单）。
+	switch strings.ToUpper(orderType) {
+	case "LIMIT":
 		params.Set("price", priceStr)
 		params.Set("timeInForce", "GTC")
+	case "LIMIT_MAKER":
+		params.Set("price", priceStr)
 	}
 	return b.request("POST", "/order", params, true)
 }

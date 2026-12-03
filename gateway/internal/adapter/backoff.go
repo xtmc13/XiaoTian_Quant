@@ -17,7 +17,7 @@ func DefaultRetryPolicy() RetryPolicy {
 	return RetryPolicy{
 		MaxRetries: 2,
 		BaseDelay:  300 * time.Millisecond,
-		MaxDelay:  5 * time.Second,
+		MaxDelay:   5 * time.Second,
 	}
 }
 

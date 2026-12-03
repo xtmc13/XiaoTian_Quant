@@ -895,7 +895,7 @@ export function BotsDip() {
 
         <div className="text-[11px] text-muted-foreground leading-relaxed border border-quant-border rounded-lg p-3">
           规则说明（v2.1）：先过三道闸——ADX 低于上限，或 EMA{cfg?.ema_fast ?? 50} 在 EMA{cfg?.ema_slow ?? 200} 上方（强趋势里的回调照接）、
-          本根反弹确认（不接飞刀）、评分≥2；然后用「收盘价 − k×ATR」向下挂三档限价 maker 单，任一档成交即撤掉同批剩余档。成交后止损/止盈全按入场时的 ATR 换算：−2.5ATR 硬止损、+1.5ATR 卖一半、+2.0ATR 清仓，
+          本根反弹确认（不接飞刀）、评分≥2；然后用「收盘价 − k×ATR」向下挂三档 LIMIT_MAKER（post-only，挂价压在买一，绝不主动吃单），任一档成交即撤掉同批剩余档。成交后止损/止盈全按入场时的 ATR 换算：−2.5ATR 硬止损、+1.5ATR 卖一半、+2.0ATR 清仓，
           浮盈过 1ATR 启动 0.6ATR 移动止盈。同数据回测：v1 固定比例 358 笔 PF 1.02；v2 42 笔 PF 1.30，ATR 档位加宽后
           35 笔 PF 1.71、胜率 80%。只做现货、不做空、不加杠杆。
         </div>

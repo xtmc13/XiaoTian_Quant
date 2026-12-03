@@ -101,7 +101,7 @@ func (b *BinanceAdapter) spotOrderByClientOID(symbol, cid string) (ClientOrderQu
 		OrderID             json.Number `json:"orderId"`
 		Status              string      `json:"status"`
 		ExecutedQty         string      `json:"executedQty"`
-		CummulativeQuoteQty  string      `json:"cummulativeQuoteQty"`
+		CummulativeQuoteQty string      `json:"cummulativeQuoteQty"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return ClientOrderQuery{}, fmt.Errorf("parse spot order by client oid: %w", err)

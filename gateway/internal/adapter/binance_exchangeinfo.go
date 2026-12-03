@@ -201,7 +201,7 @@ func (b *BinanceAdapter) normalizeBinanceOrder(symbol, orderType string, price, 
 		market = "futures"
 	}
 	ctx := fmt.Sprintf("binance %s %s", market, symbol)
-	isLimit := strings.EqualFold(orderType, "LIMIT")
+	isLimit := strings.EqualFold(orderType, "LIMIT") || strings.EqualFold(orderType, "LIMIT_MAKER")
 
 	f, ferr := b.symbolFilters(symbol, futures)
 	if ferr != nil {

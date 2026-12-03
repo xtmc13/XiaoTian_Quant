@@ -259,14 +259,14 @@ func parseMEXCContractDetail(body []byte) (map[string]*mexcContractFilters, erro
 		Success bool            `json:"success"`
 		Code    json.RawMessage `json:"code"`
 		Data    []struct {
-			Symbol       string          `json:"symbol"`        // "BTC_USDT"
-			ContractSize json.RawMessage `json:"contractSize"`  // 每张=多少币
-			VolUnit      json.RawMessage `json:"volUnit"`       // 张数步进
-			VolPrecision json.RawMessage `json:"volPrecision"`  // 张数小数位（无 volUnit 时用）
+			Symbol       string          `json:"symbol"`       // "BTC_USDT"
+			ContractSize json.RawMessage `json:"contractSize"` // 每张=多少币
+			VolUnit      json.RawMessage `json:"volUnit"`      // 张数步进
+			VolPrecision json.RawMessage `json:"volPrecision"` // 张数小数位（无 volUnit 时用）
 			MinVol       json.RawMessage `json:"minVol"`
 			MaxVol       json.RawMessage `json:"maxVol"`
-			PriceUnit    json.RawMessage `json:"priceUnit"`   // 价格步进
-			PriceScale   json.RawMessage `json:"priceScale"`  // 价格小数位（无 priceUnit 时用）
+			PriceUnit    json.RawMessage `json:"priceUnit"`  // 价格步进
+			PriceScale   json.RawMessage `json:"priceScale"` // 价格小数位（无 priceUnit 时用）
 			State        json.RawMessage `json:"state"`
 		} `json:"data"`
 	}
