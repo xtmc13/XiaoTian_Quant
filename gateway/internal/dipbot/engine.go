@@ -512,17 +512,24 @@ func evaluate(symbol string, cfg Config) signal {
 		s.DD = (high24 - last) / high24 * 100
 	}
 	_, lower := bollinger(closes, 20, 2)
+	// 量比必须用「已收盘」的 K 线：1h 最后一根是进行中的半根，量通常只有
+	// 半天水平，直接拿它比 24 根均值会把量比系统性压低一半，放量条件形同虚设。
 	var vsum float64
 	n := 24
-	if len(vols) < n {
-		n = len(vols)
+	if len(vols) < n+2 {
+		if len(vols) < 3 {
+			n = 0
+		} else {
+			n = len(vols) - 2
+		}
 	}
-	for _, v := range vols[len(vols)-n:] {
-		vsum += v
-	}
-	avgVol := vsum / float64(n)
-	if avgVol > 0 {
-		s.VolMult = vols[len(vols)-1] / avgVol
+	if n > 0 {
+		for _, v := range vols[len(vols)-1-n : len(vols)-1] {
+			vsum += v
+		}
+		if avg := vsum / float64(n); avg > 0 {
+			s.VolMult = vols[len(vols)-2] / avg
+		}
 	}
 	e200 := ema(closes, 200)
 	eFast := ema(closes, cfg.EmaFast)
