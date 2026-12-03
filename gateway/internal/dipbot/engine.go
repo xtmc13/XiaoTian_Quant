@@ -366,27 +366,49 @@ func managePositions(userID int64, cfg Config, ad *adapter.BinanceAdapter) {
 		}
 		resValid := res > p.AvgPrice*1.005 && price >= res*0.998
 
-		reason := ""
-		switch {
-		case price <= stopPrice:
-			reason = "stop_loss"
-		case !p.TP1Done && price >= tp1Price:
+		// ① 硬止损（ATR 口径，下行保护的唯一出口）
+		if price <= stopPrice {
+			if doSell(userID, cfg, ad, p, price, p.Qty, "stop_loss") {
+				closePosition(store.GetDB(), userID, p, price, p.Qty)
+				addEvent(userID, "trade", p.Symbol, fmt.Sprintf("清仓 stop_loss @%.6g", price))
+			}
+			continue
+		}
+		// ② 第一批止盈：卖出 TP1Ratio，剩余仓的止损抬到保本价（含双边手续费）。
+		// 之前剩余半仓不抬止损，TP1 后价格回落仍可能亏着离场，看起来像"止盈没生效"。
+		// 同时按卖出份额扣减 cost，避免前端"成本"列和 Invested 统计虚高。
+		if !p.TP1Done && tp1Price > 0 && price >= tp1Price {
 			sellQty := p.Qty * cfg.TP1Ratio
 			if doSell(userID, cfg, ad, p, price, sellQty, "tp1") {
 				remain := p.Qty - sellQty
-				_, _ = store.GetDB().Exec(`UPDATE xt_dip_bot_positions SET qty=$2, tp1_done=TRUE WHERE id=$1`, p.ID, remain)
-				addEvent(userID, "trade", p.Symbol, fmt.Sprintf("第一批止盈 @%.6g 卖出 %.6g", tp1Price, sellQty))
+				newCost := p.Cost - p.AvgPrice*sellQty
+				if newCost < 0 {
+					newCost = 0
+				}
+				beStop := math.Max(p.StopPrice, p.AvgPrice*(1+2*cfg.FeePct))
+				_, _ = store.GetDB().Exec(`UPDATE xt_dip_bot_positions SET qty=$2, cost=$3, tp1_done=TRUE, stop_price=$4 WHERE id=$1`,
+					p.ID, remain, newCost, beStop)
+				addEvent(userID, "trade", p.Symbol, fmt.Sprintf("第一批止盈 @%.6g 卖出 %.6g，剩余 %.6g 止损上移至保本 %.6g", price, sellQty, remain, beStop))
 				if remain <= 0 {
+					closePosition(store.GetDB(), userID, p, price, sellQty)
 					continue
 				}
+				p.Qty, p.Cost, p.TP1Done = remain, newCost, true
+				stopPrice = beStop
+			} else {
+				continue
 			}
-			continue
+		}
+		// ③ 全清：压力位 > 第二止盈 > 移动止盈 > 超时。
+		// 第二止盈排移动止盈之前：价格一次冲到 +2ATR 时应全清，而不是被回撤线提前扫掉。
+		reason := ""
+		switch {
 		case resValid:
 			reason = "resistance_tp"
+		case tp2Price > 0 && price >= tp2Price:
+			reason = "take_profit_2"
 		case p.HighWater >= trailStart && trailCb > 0 && price <= p.HighWater-trailCb:
 			reason = "trail_stop"
-		case price >= tp2Price:
-			reason = "take_profit_2"
 		case time.Since(p.OpenedAt) >= time.Duration(cfg.MaxHoldHours)*time.Hour:
 			reason = "max_hold"
 		}
