@@ -66,6 +66,43 @@ func EffectiveSymbols(cfg Config) ([]string, string) {
 			excluded[x] = true
 		}
 	}
+	// 全市场模式：绕过选币器白名单，用一次 24h 快照把全部 USDT 现货过一遍，
+	// 按涨跌幅排好序再交给本地 K 线复核（只对前 60 个拉 K 线，控制权重）。
+	if cfg.AutoFullMarket {
+		if all, err := market().GetAllTickers(); err == nil && len(all) > 0 {
+			type tk struct {
+				sym string
+				ret float64
+				qv  float64
+			}
+			list := make([]tk, 0, len(all))
+			for _, t := range all {
+				sym, _ := t["symbol"].(string)
+				if !strings.HasSuffix(sym, "USDT") {
+					continue
+				}
+				qv := toF(t["quoteVolume"])
+				if cfg.AutoMinQuoteVol > 0 && qv < cfg.AutoMinQuoteVol {
+					continue
+				}
+				list = append(list, tk{sym: sym, ret: toF(t["priceChangePercent"]), qv: qv})
+			}
+			sort.SliceStable(list, func(i, j int) bool {
+				switch cfg.AutoRank {
+				case "none":
+					return list[i].qv > list[j].qv
+				case "losers":
+					return list[i].ret < list[j].ret
+				default:
+					return list[i].ret > list[j].ret
+				}
+			})
+			raw = raw[:0]
+			for _, x := range list {
+				raw = append(raw, x.sym)
+			}
+		}
+	}
 	seen := map[string]bool{}
 	cands := make([]string, 0, len(raw))
 	for _, s := range raw {

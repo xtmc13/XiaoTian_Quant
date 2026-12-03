@@ -45,6 +45,7 @@ interface DipConfig {
   ema_fast: number
   ema_slow: number
   auto_symbols: boolean
+  auto_full_market?: boolean
   auto_symbols_top: number
   auto_min_depth_usdt?: number
   auto_max_zero_vol?: number
@@ -469,6 +470,15 @@ export function BotsDip() {
                       className="rounded"
                     />
                     自动选币（跟随项目选币器）
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-quant-gold ml-4">
+                    <input
+                      type="checkbox"
+                      checked={cfg.auto_full_market ?? false}
+                      onChange={(e) => patch({ auto_full_market: e.target.checked })}
+                      className="rounded"
+                    />
+                    全市场监测（不用选币器白名单，全部 USDT 现货粗筛）
                   </label>
                 </div>
                 {cfg.auto_symbols && (

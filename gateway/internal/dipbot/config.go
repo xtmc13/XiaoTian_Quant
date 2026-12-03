@@ -67,6 +67,8 @@ type Config struct {
 
 	// 技术位出场：压力位止盈、跌破支撑位止损，比 ATR 更贴近真实结构。
 	StructureExits bool `json:"structure_exits"`
+	// 全市场监测：候选池不再依赖选币器白名单，直接用一次全市场快照粗筛。
+	AutoFullMarket bool `json:"auto_full_market"`
 
 	FeePct float64 `json:"fee_pct"` // 单边手续费率，默认 0.1%
 }

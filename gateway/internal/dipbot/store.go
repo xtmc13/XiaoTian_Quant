@@ -133,6 +133,9 @@ func LoadConfig(userID int64) (Config, error) {
 			cfg.AutoMinDepth, cfg.AutoMaxZeroVol = d.AutoMinDepth, d.AutoMaxZeroVol
 			cfg.AutoExclude = d.AutoExclude
 		}
+		if _, ok := probe["auto_full_market"]; !ok {
+			cfg.AutoFullMarket = DefaultConfig().AutoFullMarket
+		}
 		if _, ok := probe["structure_exits"]; !ok {
 			cfg.StructureExits = DefaultConfig().StructureExits
 		}
