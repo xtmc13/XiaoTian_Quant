@@ -84,6 +84,7 @@ func setupRoutes(r *gin.Engine, cfg *serverConfig) *gin.Engine {
 		registerReconcileRoutes(api)
 		registerIndicatorAlertRoutes(api)
 		registerFactorResearchRoutes(api)
+		registerResearchRoutes(api)
 		registerPortfolioBacktestRoutes(api)
 		registerExchangeHealthRoutes(api)
 		registerAnalysisRoutes(api)
@@ -302,6 +303,15 @@ func registerConfigRoutes(api *gin.RouterGroup) {
 	private.POST("/ai-robot/config", handler.AIRobotConfigSave)
 	private.GET("/ai-robot/models", handler.AIRobotModels)
 
+	// ── 现货抄底机器人（Dip Buy Bot）──
+	private.GET("/dip-bot/config", handler.DipBotConfigGet)
+	private.PUT("/dip-bot/config", handler.DipBotConfigSave)
+	private.GET("/dip-bot/state", handler.DipBotState)
+	private.POST("/dip-bot/close", handler.DipBotClose)
+	private.POST("/dip-bot/scan", handler.DipBotScan)
+	private.GET("/dip-bot/perception", handler.DipBotPerception)
+	private.POST("/dip-bot/reselect", handler.DipBotReselect)
+
 	// ── Martin / WallStreet Strategies ──
 	private.GET("/strategies/martin", handler.StrategyMartinList)
 	private.POST("/strategies/martin", handler.StrategyMartinCreate)
@@ -480,6 +490,7 @@ func registerStrategyRoutes(api *gin.RouterGroup) {
 	private.GET("/strategies/configs/:id/runtime", handler.GetStrategyRuntime)
 	private.POST("/strategies/configs", handler.CreateStrategyConfig)
 	private.PUT("/strategies/configs/:id", handler.UpdateStrategyConfig)
+	private.POST("/contract/order-test", handler.ContractOrderTest)
 	private.DELETE("/strategies/configs/:id", handler.DeleteStrategyConfig)
 	private.POST("/strategies/configs/batch-start", handler.BatchStartConfigs)
 	private.POST("/strategies/configs/batch-stop", handler.BatchStopConfigs)
@@ -1183,5 +1194,16 @@ func metricsAccessGuard() gin.HandlerFunc {
 			}
 		}
 		c.Next()
+	}
+}
+
+// registerResearchRoutes 研究实验台（AuthRequired）：半神背离实时扫描 + 回测口径。
+func registerResearchRoutes(api *gin.RouterGroup) {
+	rg := api.Group("/research")
+	rg.Use(middleware.AuthRequired())
+	{
+		rg.GET("/semi-divergence", handler.SemiDivergenceScan)
+		rg.GET("/edge-radar", handler.EdgeRadar)
+		rg.GET("/liquidation", handler.LiquidationTape)
 	}
 }

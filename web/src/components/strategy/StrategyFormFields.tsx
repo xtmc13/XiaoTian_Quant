@@ -15,6 +15,9 @@ export type StrategyRow = StrategyItem & {
   stop_loss_amount?: number
   stop_loss_price?: number
   first_order_price?: number
+  entry_pullback_enabled?: boolean
+  entry_pullback_ratio?: number
+  entry_pullback_timeout_sec?: number
 }
 
 export const STRAT_TYPES: Record<string, { value: string; label: string }[]> = {

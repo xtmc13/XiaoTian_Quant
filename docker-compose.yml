@@ -30,10 +30,17 @@ services:
       - PYTHON_STRATEGY_URL=http://sandbox:8003
       # 独立部署的 Rust 撮合内核 gRPC 服务；空串则网关回退本地纯 Go 引擎。
       - MATCHING_ENDPOINT=${MATCHING_ENDPOINT:-matching:50051}
+      # 逐笔出场裁决外置：true = 交给 Rust ExitEngine，false/空 = Go 本地判定
+      - EXIT_ENGINE_ENABLED=${EXIT_ENGINE_ENABLED:-false}
+      - RUST_FEED=${RUST_FEED:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-text}
       # API 文档（Swagger UI，默认开启；规范无敏感数据，生产可用 nginx 加访问控制）
       - API_DOCS_ENABLED=${API_DOCS_ENABLED:-true}
+      # 风控阈值：按当前 CRA 策略的量级标定（单笔止损风险约 3% 权益，
+      # 日亏上限约等于连续 3 笔止损；组合止损风险上限约等于 5 档补仓打满）
+      - MAX_DAILY_LOSS_PCT=${MAX_DAILY_LOSS_PCT:-10}
+      - PORTFOLIO_STOP_RISK_PCT=${PORTFOLIO_STOP_RISK_PCT:-50}
       # Exchange API keys
       - BINANCE_API_KEY=${BINANCE_API_KEY:-}
       - BINANCE_API_SECRET=${BINANCE_API_SECRET:-}
@@ -66,6 +73,7 @@ services:
       - DISCORD_PUBLIC_KEY=${DISCORD_PUBLIC_KEY:-}
     volumes:
       - gateway_data:/app/data
+      - gateway_runtime:/app/runtime
       # B 方案管理员开放工作区：agent.ai.file_root_admin（默认 /workspace）指向这里，
       # 仅角色=admin 的 agent 请求可读写；普通用户始终隔离在沙箱根
       - /home/ubuntu/XiaoTian_Quant:/workspace
@@ -76,7 +84,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -120,7 +128,7 @@ services:
       - MATCHING_BIND=0.0.0.0:50051
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "50051"]
+      test: ["CMD", "nc", "-z", "127.0.0.1", "50051"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -152,7 +160,7 @@ services:
       - /home/ubuntu/XiaoTian_Quant:/workspace
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -174,7 +182,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       - TZ=${TZ:-Asia/Shanghai}
     volumes:
-      - pg_data:/var/lib/postgresql/data
+      - pg_data:/var/lib/postgresql
     restart: unless-stopped
     expose:
       - "5432"
@@ -190,7 +198,7 @@ services:
     image: redis:7-alpine
     container_name: xiaotian-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     restart: unless-stopped
@@ -223,6 +231,7 @@ services:
 
 volumes:
   gateway_data:
+  gateway_runtime:
   pg_data:
   redis_data:
 

@@ -18,4 +18,7 @@ type Signal struct {
 	Qty       float64 `json:"qty,omitempty"`
 	// Tag 信号来源标记（""=自动信号；SignalTagManual=运行时手动操控）。
 	Tag string `json:"tag,omitempty"`
+	// Price 开仓信号的期望成交价：回踩挂单模式下是交叉根区间内的限价，
+	// 0 表示市价语义（执行层按市价/追价处理）。
+	Price float64 `json:"price,omitempty"`
 }

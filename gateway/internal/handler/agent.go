@@ -341,11 +341,11 @@ func GetAgentAIConfig(c *gin.Context) {
 		model = provider.Model
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"provider":       providerName,
-		"model":          model,
-		"temperature":    0.7,
-		"max_tokens":     2048,
-		"system_prompt":  getString(aiCfg, "system_prompt", ""),
+		"provider":      providerName,
+		"model":         model,
+		"temperature":   0.7,
+		"max_tokens":    2048,
+		"system_prompt": getString(aiCfg, "system_prompt", ""),
 	})
 }
 
@@ -508,10 +508,10 @@ func ChatSend(c *gin.Context) {
 	}
 
 	type modelResponse struct {
-		model    string
-		reply    string
-		signal   string
-		err      string
+		model  string
+		reply  string
+		signal string
+		err    string
 	}
 
 	var wg sync.WaitGroup

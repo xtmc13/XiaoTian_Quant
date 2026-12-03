@@ -272,4 +272,3 @@ func AdminStats(c *gin.Context) {
 		"user_count":   total - adminCount,
 	})
 }
-

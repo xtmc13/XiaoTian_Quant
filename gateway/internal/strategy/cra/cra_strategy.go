@@ -32,6 +32,7 @@ type BaseCRAStrategy struct {
 	// 最近信号（RuntimeStatus 展示用）。
 	lastSignalTime      int64 // Unix 毫秒
 	lastSignalDirection string
+	lastGateBlock       string // 最近一次开仓被挡的闸门名（空=已放行）
 
 	// A2 多周期指标 bar 供给：引擎 Start 后经 SetBarProvider 注入
 	//（BarProvider/MarketData）；nil = 未接线，指标周期一律用工作周期 bar。
@@ -258,6 +259,11 @@ func (s *BaseCRAStrategy) RuntimeStatus() map[string]any {
 		m["last_signal_time"] = s.lastSignalTime
 		m["last_signal_direction"] = s.lastSignalDirection
 	}
+	// 开仓闸门诊断：空仓时哪个条件没满足（trend_ema / macd_cross / macd_dif_turn），
+	// 面板直接显示，避免"为什么没开仓"只能翻日志。
+	m["last_gate_block"] = s.lastGateBlock
+	m["open_macd_trigger"] = s.params.OpenMacdTrigger
+	m["open_trend_gate_mode"] = s.params.OpenTrendGateMode
 	return m
 }
 
@@ -323,6 +329,11 @@ func (s *BaseCRAStrategy) OnTick(tick model.Tick, bus *event.EventBus) (*model.S
 	if !s.running || s.params == nil || s.flashDetector == nil {
 		return nil, nil
 	}
+	// 逐笔也按 symbol 过滤：tick 总线广播全部标的，混进其它标的的价格会让
+	// 止盈/止损按错误价格判定（2026-12-01 修复，与 bar 侧同口径）。
+	if tick.Symbol != "" && !strings.EqualFold(strings.TrimSpace(tick.Symbol), s.symbol) {
+		return nil, nil
+	}
 	s.flashDetector.AddPrice(tick.Last, tick.Timestamp)
 	if s.flashDetector.IsFlashCrash() {
 		if !s.state.WaterfallPaused {
@@ -336,7 +347,90 @@ func (s *BaseCRAStrategy) OnTick(tick model.Tick, bus *event.EventBus) (*model.S
 			s.logger.Info("waterfall protection resumed", "symbol", s.symbol)
 		}
 	}
+
+	// 实时出场（2026-12-01）：止盈/止损按逐笔价格判定，不再等 15m 收盘。
+	// 此前只在 OnBar 评估，盘中瞬间打穿移动止盈线、收盘又回落时，止盈会被
+	// 整根吞掉（用户可感知的"打到了却不止盈"）。
+	if sig := s.realtimeExit(tick.Last); sig != nil {
+		return sig, nil
+	}
 	return nil, nil
+}
+
+// realtimeExit 逐笔价格出场判定。
+//
+// 判定顺序（2026-12-01 起）：
+//  1. Rust ExitEngine（若已接入）：一次性回答「止损 / 移动止盈」该不该出。
+//     这是唯一一份规则实现，Go 只负责把仓位事实喂进去、把裁决执行掉。
+//  2. 反向止盈/止损：依赖 bar/MACD 事件，仍留在 Go（它需要指标序列）。
+//  3. 本地兜底：Rust 不可用时按原有 Go 逻辑判一遍，绝不让仓位裸奔。
+//
+// 调用方已持有 s.mu。在途平仓单（PendingCloseKind）或空仓时直接放行。
+func (s *BaseCRAStrategy) realtimeExit(price float64) *model.Signal {
+	p := s.params
+	st := s.state
+	if p == nil || st == nil || price <= 0 || !st.InPosition {
+		return nil
+	}
+	if st.PendingCloseKind != "" {
+		return nil
+	}
+
+	// 1) 远程裁决：止损 + 移动止盈。
+	if v, ok := s.judgeExit(price); ok {
+		if v.PeakProfit > st.HighestProfitPct {
+			st.HighestProfitPct = v.PeakProfit
+		}
+		if v.Exit {
+			reason := "cra " + v.Reason
+			s.logger.Info("cra exit (rust judge)",
+				"symbol", s.symbol, "price", price, "reason", v.Reason,
+				"profit", v.ProfitPct, "peak", v.PeakProfit, "drawdown", v.Drawdown)
+			if v.Qty > 0 && v.Qty < st.TotalQty {
+				st.PendingCloseKind = "full"
+				st.PendingCloseQty = v.Qty
+				return s.signal("CLOSE", v.Qty, reason)
+			}
+			st.ExitPosition()
+			return s.signal("CLOSE", 0, reason)
+		}
+		// 价格规则未触发时，反向信号仍可出场（bar 级事件，Go 独占）。
+		if s.isContract {
+			if ok2, kind := s.evaluateReverseExit(price); ok2 {
+				st.PendingCloseKind = kind
+				st.PendingCloseQty = st.TotalQty
+				return s.signal("CLOSE", 0, "cra "+reverseExitReason(kind))
+			}
+		}
+		return nil
+	}
+
+	// 2) 本地兜底（Rust 不可用）。
+	if s.isContract && st.CheckStopLoss(price, p) {
+		s.logger.Info("cra stop loss (tick, local)", "symbol", s.symbol, "price", price)
+		st.ExitPosition()
+		return s.signal("CLOSE", 0, "cra stop loss")
+	}
+	if s.isContract {
+		if ok, kind := s.evaluateReverseExit(price); ok {
+			st.PendingCloseKind = kind
+			st.PendingCloseQty = st.TotalQty
+			s.logger.Info("cra reverse exit (tick)", "symbol", s.symbol, "price", price, "kind", kind)
+			return s.signal("CLOSE", 0, "cra "+reverseExitReason(kind))
+		}
+	}
+	if ok, qty, kind := s.evaluateTakeProfit(price); ok {
+		if qty <= 0 || qty >= st.TotalQty {
+			s.logger.Info("cra take profit (tick, local)", "symbol", s.symbol, "price", price)
+			st.ExitPosition()
+			return s.signal("CLOSE", 0, "cra take profit")
+		}
+		st.PendingCloseKind = kind
+		st.PendingCloseQty = qty
+		s.logger.Info("cra partial take profit (tick, local)", "symbol", s.symbol, "price", price, "kind", kind, "qty", qty)
+		return s.signal("CLOSE", qty, "cra partial take profit")
+	}
+	return nil
 }
 
 func (s *BaseCRAStrategy) OnOrderBook(ob model.OrderBookData, bus *event.EventBus) (*model.Signal, error) {
@@ -784,18 +878,63 @@ func (s *BaseCRAStrategy) signal(direction string, qty float64, reason string) *
 	if qty > 0 {
 		sig.Qty = qty
 	}
+	// 回踩挂 maker 模式：首单不追价，把限价挂在交叉根区间内（默认中位），
+	// 由执行层按限价单排队、按 maker 计费；超时撤单不市价补。
+	if (direction == "LONG" || direction == "SHORT") && strings.HasPrefix(reason, "cra first order") {
+		if p := s.params; p != nil && p.EntryPullbackEnabled && len(s.bars) > 0 {
+			b := s.bars[len(s.bars)-1]
+			if b.High > b.Low {
+				r := p.EntryPullbackRatio
+				if r < 0 {
+					r = 0
+				}
+				if r > 1 {
+					r = 1
+				}
+				sig.Price = b.Low + r*(b.High-b.Low)
+			}
+		}
+	}
 	return sig
 }
+
+// EquityProvider 由 app 层注入，返回当前账户权益（计价货币）。
+// 为 nil 时 R 计价不生效，完全沿用原有首单金额口径。
+var EquityProvider func() float64
 
 func (s *BaseCRAStrategy) entryQty(price, multiplier float64) float64 {
 	if price <= 0 {
 		return 0
 	}
 	notional := s.params.FirstOrderAmount * multiplier
+	qty := notional / price
 	if s.isContract {
-		return (notional * s.params.Leverage) / price
+		qty = (notional * s.params.Leverage) / price
 	}
-	return notional / price
+	if qtyR := s.riskBasedQty(price); qtyR > 0 && qtyR < qty {
+		return qtyR
+	}
+	return qty
+}
+
+// riskBasedQty R 计价首单数量：qty = 权益 × RiskPerTradePct% / (价格 × StopLossRatio)，
+// 与 swing-sentinel 的 sizePosition 同口径（先定风险敞口，再折算数量），
+// 只在结果小于原首单口径时生效，作为上限而不是放大。
+func (s *BaseCRAStrategy) riskBasedQty(price float64) float64 {
+	pct := s.params.RiskPerTradePct
+	ratio := s.params.StopLossRatio
+	if pct <= 0 || ratio <= 0 || EquityProvider == nil {
+		return 0
+	}
+	equity := EquityProvider()
+	if equity <= 0 {
+		return 0
+	}
+	stopDistance := price * ratio
+	if stopDistance <= 0 {
+		return 0
+	}
+	return equity * pct / 100 / stopDistance
 }
 
 // followTrendMaxMultiplier 顺势而为首单放大倍数硬上限（币富名词解释 #13：
@@ -833,8 +972,38 @@ func (s *BaseCRAStrategy) isLongPreferred() bool {
 	case "short":
 		return false
 	case "dual":
-		// For dual, choose based on short-term trend at loop start.
+		// dual 的方向来源与开仓趋势闸门同源（2026-12-01）：启用趋势 EMA 时
+		// 用它（默认 12/26，多周期可配）判多空；未启用才退回历史硬编码 EMA20。
+		// 修前两套口径并存——方向用 EMA20、闸门用 ema_fast/slow，互相打架。
 		closes := BarsToCloses(s.bars)
+		if s.params.OpenTrendEmaEnabled && s.params.OpenTrendGateMode == "dif_slope" {
+			// 方向偏好必须与闸门同源：闸门用 DIF 斜率，方向也用它，
+			// 否则会出现"闸门放行做空、方向却仍锁多"的自相矛盾。
+			mt := MACDTunables{Fast: s.params.MacdFast, Slow: s.params.MacdSlow, Signal: s.params.MacdSignal}
+			if len(closes) < mt.Slow+mt.Signal+2 {
+				return true
+			}
+			dif, _, _ := MACD(closes, mt.Fast, mt.Slow, mt.Signal)
+			n := len(dif)
+			if n >= 2 {
+				return dif[n-1] >= dif[n-2]
+			}
+		}
+		if s.params.OpenTrendEmaEnabled {
+			t := EMATunables{Fast: s.params.EmaFast, Slow: s.params.EmaSlow}.withDefaults()
+			if len(closes) < t.Slow+1 {
+				return true
+			}
+			fast := EMA(closes, t.Fast)
+			slow := EMA(closes, t.Slow)
+			last := len(closes) - 1
+			if fast[last] > slow[last] && closes[last] > slow[last] {
+				return true
+			}
+			if fast[last] < slow[last] && closes[last] < slow[last] {
+				return false
+			}
+		}
 		if len(closes) < 20 {
 			return true
 		}
@@ -844,11 +1013,41 @@ func (s *BaseCRAStrategy) isLongPreferred() bool {
 	return true
 }
 
+// macdCrossSide 当根 bar 的 MACD 交叉方向：柱由 ≤0 翻正=金叉做多，由 ≥0 翻负=死叉做空。
+// 与 openIndicatorsConfirmed 的 MACD 闸门同口径（MACDBullish/BearishWithTunables），
+// 保证"判方向"和"判放行"是同一次计算，不会互相打架。
+func (s *BaseCRAStrategy) macdCrossSide() (PositionSide, bool) {
+	p := s.params
+	mt := MACDTunables{Fast: p.MacdFast, Slow: p.MacdSlow, Signal: p.MacdSignal}
+	bars := s.indicatorBars(p.OpenMacdPeriod, mt.Slow+mt.Signal+2)
+	if len(bars) < mt.Slow+mt.Signal+2 {
+		// 暖机不足时 MACD 柱全是 0 边界值，会被误判成刚死叉，必须先等够根数。
+		return SideLong, false
+	}
+	if MACDBullishWithTunables(bars, mt) {
+		return SideLong, true
+	}
+	if MACDBearishWithTunables(bars, mt) {
+		return SideShort, true
+	}
+	return SideLong, false
+}
+
 func (s *BaseCRAStrategy) resolveContractSide() PositionSide {
 	switch s.params.Direction {
 	case "short":
 		return SideShort
 	case "dual":
+		// 双向：方向就由当根 MACD 交叉决定——金叉做多、死叉做空（2026-12-02 还原）。
+		// 修前这里先用 EMA20 锁方向、再要求 MACD 与之同向，等于把"价格在 EMA20
+		// 上方时的金叉"（本该做多）判成做空而拦掉，约一半交叉被静默吃掉。
+		if s.params.OpenMacdEnabled {
+			if side, ok := s.macdCrossSide(); ok {
+				return side
+			}
+		}
+		// 当根没有交叉：沿用 EMA20 偏好，仅供价格锁/展示使用（此根 MACD 闸门
+		// 本身就不会放行，不存在"用错方向开仓"的风险）。
 		if s.isLongPreferred() {
 			return SideLong
 		}
@@ -933,7 +1132,9 @@ func (s *BaseCRAStrategy) evaluateReverseExit(price float64) (bool, string) {
 	profit := st.ProfitPct(price)
 	// 反向止盈（#35）：未补仓+浮盈+反向信号。PendingAddCount 不计入——
 	// 在途补仓信号尚未成交，仓位仍是首单单档。
-	wantTP := tpArmed && st.PositionCount <= 1 && profit > 0
+	// 最小盈利阈值：浮盈必须覆盖双边手续费，否则"赚 0.08% 平仓"在 0.1%
+	// 手续费下是净亏（2026-12-01 实盘第一单即此情形）。
+	wantTP := tpArmed && st.PositionCount <= 1 && profit > 0 && profit >= p.ReverseTPMinProfit
 	// 反向止损（#36）：浮亏+反向信号，不限制补仓。
 	wantSL := p.ReverseStopLoss && profit < 0
 	if !wantTP && !wantSL {
@@ -1078,14 +1279,24 @@ func (s *BaseCRAStrategy) openIndicatorsConfirmed(side PositionSide) bool {
 	ema := EMATunables{Fast: p.EmaFast, Slow: p.EmaSlow}
 	macdMin := p.MacdSlow + p.MacdSignal + 2
 	emaMin := p.EmaSlow + 2
-	if p.OpenMacdEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenMacdPeriod, macdMin), true, p.OpenMacdPeriod, "macd", side, macd, ema) {
-		return false
+	// MACD 金叉直接进场（原始口径，2026-12-02 还原）：收盘柱翻正即开，
+	// 不做趋势 EMA 前置、不用突破/DIF 拐头替代金叉——用户明确"前面不要加任何拦截"。
+	if p.OpenMacdEnabled {
+		bars := s.indicatorBars(p.OpenMacdPeriod, macdMin)
+		if len(bars) < macdMin {
+			// 暖机不足：MACD 柱全为 0 边界值，"0 翻正/翻负"会被误当成真交叉，
+			// 宁可等够根数也不在重启瞬间用假信号开仓。
+			s.setGateBlock("macd_warmup")
+			return false
+		}
+		if !IndicatorConfirmedWithTunables(bars, true, p.OpenMacdPeriod, "macd", side, macd, ema) {
+			s.setGateBlock("macd_cross")
+			return false
+		}
 	}
+
 	// A4：逆势 EMA=反转确认、顺势 EMA=顺向确认（旧版两者共用同一 "ema" 门槛）。
 	if p.OpenCounterEmaEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenCounterEmaPeriod, emaMin), true, p.OpenCounterEmaPeriod, "ema_counter", side, macd, ema) {
-		return false
-	}
-	if p.OpenTrendEmaEnabled && !IndicatorConfirmedWithTunables(s.indicatorBars(p.OpenTrendEmaPeriod, emaMin), true, p.OpenTrendEmaPeriod, "ema_trend", side, macd, ema) {
 		return false
 	}
 	// 布林带开仓门槛（币富"布林带策略"）：跌破下轨收回/下轨向上拐点做多，镜像
@@ -1097,6 +1308,12 @@ func (s *BaseCRAStrategy) openIndicatorsConfirmed(side PositionSide) bool {
 		}
 	}
 	return true
+}
+
+// setGateBlock 记录"上一次开仓被哪道闸门挡住"，供运行时面板直接展示，
+// 不用再翻日志猜（2026-12-01 用户问"10 点为什么没开"时无任何可见依据）。
+func (s *BaseCRAStrategy) setGateBlock(gate string) {
+	s.lastGateBlock = gate
 }
 
 func (s *BaseCRAStrategy) addPositionConfirmed(cfg *AddPositionItem) bool {

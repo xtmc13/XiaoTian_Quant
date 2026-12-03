@@ -599,13 +599,13 @@ func MLDeployStrategy(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"success":      true,
-		"model_id":     req.ModelID,
-		"strategy_id":  req.StrategyID,
-		"symbol":       req.Symbol,
-		"deployed_at":  time.Now().Unix(),
+		"success":       true,
+		"model_id":      req.ModelID,
+		"strategy_id":   req.StrategyID,
+		"symbol":        req.Symbol,
+		"deployed_at":   time.Now().Unix(),
 		"engine_status": engineStatus,
-		"config":       config,
+		"config":        config,
 	})
 }
 
@@ -618,4 +618,3 @@ func MLStrategyModels(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"models": models})
 }
-

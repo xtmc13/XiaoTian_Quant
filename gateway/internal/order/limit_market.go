@@ -44,11 +44,14 @@ type LMState struct {
 	Exchange string          `json:"exchange"`
 	Quantity float64         `json:"quantity"`
 
-	Status string `json:"status"` // active|completed|cancel_failed|market_failed
+	Status string `json:"status"` // active|completed|cancel_failed|market_failed|expired
 
 	LimitOrderID  string  `json:"limit_order_id"`
 	LimitFilled   float64 `json:"limit_filled"`
 	LimitAvgPrice float64 `json:"limit_avg_price"`
+
+	// NoMarketFallback 超时后只撤单不市价补（回踩挂单模式）。
+	NoMarketFallback bool `json:"no_market_fallback,omitempty"`
 
 	MarketOrderID  string  `json:"market_order_id"`
 	MarketFilled   float64 `json:"market_filled"`
@@ -61,7 +64,7 @@ type LMState struct {
 
 // IsTerminal 状态是否已终结（不再被 watcher 处理）。
 func (s *LMState) IsTerminal() bool {
-	return s.Status == "completed" || s.Status == "cancel_failed" || s.Status == "market_failed"
+	return s.Status == "completed" || s.Status == "cancel_failed" || s.Status == "market_failed" || s.Status == "expired"
 }
 
 // Parts 汇总 limit/market 两段成交明细。
@@ -190,17 +193,18 @@ func (t *LimitMarketTracker) PlaceLimitThenMarket(req *Request, timeout time.Dur
 
 	now := time.Now().UnixMilli()
 	state := &LMState{
-		ParentID:      ord.ID,
-		Symbol:        ord.Symbol,
-		Side:          ord.Side,
-		Exchange:      ord.Exchange,
-		Quantity:      ord.Quantity,
-		LimitOrderID:  ord.ID,
-		LimitFilled:   ord.Filled,
-		LimitAvgPrice: ord.AvgFillPrice,
-		CreatedAt:     now,
-		Deadline:      now + timeout.Milliseconds(),
-		UpdatedAt:     now,
+		ParentID:         ord.ID,
+		Symbol:           ord.Symbol,
+		Side:             ord.Side,
+		Exchange:         ord.Exchange,
+		Quantity:         ord.Quantity,
+		LimitOrderID:     ord.ID,
+		LimitFilled:      ord.Filled,
+		LimitAvgPrice:    ord.AvgFillPrice,
+		NoMarketFallback: req.NoMarketFallback,
+		CreatedAt:        now,
+		Deadline:         now + timeout.Milliseconds(),
+		UpdatedAt:        now,
 	}
 
 	if ord.Filled >= ord.Quantity {
@@ -311,6 +315,12 @@ func (t *LimitMarketTracker) completeWithMarket(s *LMState) {
 
 	if remaining <= 1e-12 {
 		t.finish(s, "completed", "")
+		return
+	}
+
+	// 回踩挂单模式：没等到回踩就到此为止，撤单不追价。
+	if s.NoMarketFallback {
+		t.finish(s, "expired", "回踩限价未成交，按配置撤单不追价")
 		return
 	}
 
@@ -559,7 +569,6 @@ func lmRecordToOrderData(rec *store.OrderRecord) *model.OrderData {
 		ClosePosition: rec.ClosePosition,
 	}
 }
-
 
 // Snapshot 全部状态（调试/状态接口）。
 func (t *LimitMarketTracker) Snapshot() []*LMState {

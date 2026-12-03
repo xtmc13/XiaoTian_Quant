@@ -26,6 +26,8 @@ const AI = lazyPage(() => import('./pages/AI'), 'AI')
 const Backtest = lazyPage(() => import('./pages/Backtest'), 'Backtest')
 const PortfolioBacktest = lazyPage(() => import('./pages/PortfolioBacktest'), 'PortfolioBacktest')
 const FactorResearch = lazyPage(() => import('./pages/FactorResearch'), 'FactorResearch')
+const SemiDivergencePage = lazyPage(() => import('./pages/strategy/SemiDivergence'), 'SemiDivergencePage')
+const EdgeRadarPage = lazyPage(() => import('./pages/strategy/EdgeRadar'), 'EdgeRadarPage')
 const Settings = lazyPage(() => import('./pages/Settings'), 'Settings')
 const ExchangeAccount = lazyPage(() => import('./pages/ExchangeAccount'), 'ExchangeAccount')
 const IndicatorCommunity = lazyPage(() => import('./pages/IndicatorCommunity'), 'IndicatorCommunity')
@@ -64,6 +66,7 @@ const SmartMoneyPage = lazyPage(() => import('./pages/SmartMoneyPage'), 'SmartMo
 const DCABots = lazyPage(() => import('./pages/DCABots'), 'DCABots')
 const LayeredMartinBots = lazyPage(() => import('./pages/LayeredMartinBots'), 'LayeredMartinBots')
 const BotsCombo = lazyPage(() => import('./pages/bots/BotsCombo'), 'BotsCombo')
+const BotsDip = lazyPage(() => import('./pages/bots/BotsDip'), 'BotsDip')
 const CreateStrategyPage = lazyPage(() => import('./pages/CreateStrategyPage'), 'CreateStrategyPage')
 const TradingSpot = lazyPage(() => import('./pages/trading/TradingSpot'), 'TradingSpot')
 const TradingContract = lazyPage(() => import('./pages/trading/TradingContract'), 'TradingContract')
@@ -156,6 +159,8 @@ function DocumentTitle() {
     '/billing': '会员 - 小天量化',
     '/strategy-leaderboard': '策略排行榜 - 小天量化',
     '/reconcile': '对账中心 - 小天量化',
+    '/semi-divergence': '半神背离 - 小天量化',
+    '/edge-radar': 'Edge 图谱 - 小天量化',
 
     // Flat navigation titles
     '/market': 'AI分析 - 小天量化',
@@ -169,6 +174,7 @@ function DocumentTitle() {
     '/ai/tensorboard': 'TensorBoard - 小天量化',
     '/ai/discussion-room': 'AI 讨论室 - 小天量化',
     '/bots/signal': '信号机器人 - 小天量化',
+    '/bots/dip': '现货抄底机器人 - 小天量化',
     '/bots/ai': 'AI机器人 - 小天量化',
     '/arbitrage/cross': '跨所套利 - 小天量化',
     '/arbitrage/triangular': '币种套利 - 小天量化',
@@ -513,6 +519,14 @@ export default function App() {
                       </PageShell>
                     }
                   />
+                  <Route
+                    path="/bots/dip"
+                    element={
+                      <PageShell>
+                        <BotsDip />
+                      </PageShell>
+                    }
+                  />
                   {/* 市场条目详情（平台验证业绩） */}
                   <Route
                     path="/bots/ai/market/:id"
@@ -751,6 +765,22 @@ export default function App() {
                     element={
                       <PageShell>
                         <Reconcile />
+                      </PageShell>
+                    }
+                  />
+                  <Route
+                    path="/semi-divergence"
+                    element={
+                      <PageShell>
+                        <SemiDivergencePage />
+                      </PageShell>
+                    }
+                  />
+                  <Route
+                    path="/edge-radar"
+                    element={
+                      <PageShell>
+                        <EdgeRadarPage />
                       </PageShell>
                     }
                   />

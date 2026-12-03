@@ -47,8 +47,21 @@ type CRAParams struct {
 	MovingTakeProfitTiers []*MovingTPTier `json:"moving_take_profit_tiers"`
 
 	// Contract open indicators
-	OpenMacdEnabled       bool   `json:"open_macd_enabled"`
-	OpenMacdPeriod        string `json:"open_macd_period"` // "close" | "5m" | "15m"
+	OpenMacdEnabled bool   `json:"open_macd_enabled"`
+	OpenMacdPeriod  string `json:"open_macd_period"` // "close" | "5m" | "15m"
+	// OpenMacdTrigger 开仓触发方式：
+	//   cross_close（默认）收盘金叉/死叉才进，滞后一根；
+	//   dif_turn 预判：DIF 由降转升（多）/由升转降（空）即进，柱子同向仍为负/正，
+	//            比收盘金叉提前一根，回测（SOLUSDT 15m，1000 根）胜率 66.7%、2h 均值 +0.17%。
+	OpenMacdTrigger string `json:"open_macd_trigger"`
+	// OpenBreakoutLookback trend_breakout 触发口径的回看根数（默认 3）：
+	// 趋势向上时突破前 N 根最高价才进，镜像做空。回测 SOLUSDT 15m 1000 根，
+	// N=3 胜率 55.6%/2h 均值 +0.247%，N=1 胜率 56.5%/+0.145%，均优于收盘金叉 50%/+0.115%。
+	OpenBreakoutLookback int `json:"open_breakout_lookback"`
+	// OpenTrendGateMode 是趋势闸门的强度（2026-12-01）：strict=EMA 快慢线排列 +
+	// 收盘站边（默认，最稳但最慢）；dif_slope=只看 DIF 斜率转向（提前量，不等
+	// EMA 排列翻转，12:45 那根死叉即可放行做空）。两者都由引擎同一处闸门生效。
+	OpenTrendGateMode     string `json:"open_trend_gate_mode"`
 	OpenCounterEmaEnabled bool   `json:"open_counter_ema_enabled"`
 	OpenCounterEmaPeriod  string `json:"open_counter_ema_period"`
 	OpenTrendEmaEnabled   bool   `json:"open_trend_ema_enabled"`
@@ -105,6 +118,11 @@ type CRAParams struct {
 	WaterfallProtection float64 `json:"waterfall_protection"`
 
 	// Contract stop loss
+	// RiskPerTradePct 为 R 计价仓位上限（占权益百分比，<=0 关闭）。
+	// 生效时首单数量 = 权益 × RiskPerTradePct% / (价格 × StopLossRatio)，
+	// 只作为上限，不放大既有 first_order_amount 口径。
+	RiskPerTradePct float64 `json:"risk_per_trade_pct"`
+
 	StopLossEnabled bool    `json:"stop_loss_enabled"`
 	StopLossType    string  `json:"stop_loss_type"` // "ratio" | "amount" | "price"
 	StopLossRatio   float64 `json:"stop_loss_ratio"`
@@ -114,6 +132,24 @@ type CRAParams struct {
 	// Contract reverse TP/SL
 	ReverseTakeProfitPeriod string `json:"reverse_take_profit_period"` // "close" | "5m" | "15m" | "30m" | "1h" | "4h" | "8h"
 	ReverseStopLoss         bool   `json:"reverse_stop_loss"`
+	// ReverseTPMinProfit 反向止盈的最小浮盈（比例）。默认 0.0015=0.15%，约等于
+	// 币安 taker 双边手续费（0.05%×2）的 1.5 倍。2026-12-01 实测：反向止盈在
+	// 浮盈 +0.08% 就平仓，毛利 0.0078U 被双边 0.0096U 手续费吃光，净亏 0.0018U。
+	ReverseTPMinProfit float64 `json:"reverse_tp_min_profit"`
+
+	// EntryOrderMode 开仓下单方式: market(默认,taker市价) | post_only(限价挂单,maker费率,超时转市价)
+	EntryOrderMode string `json:"entry_order_mode"`
+	// EntryPostOnlyOffsetBps 挂单相对信号价的偏移(bp,1bp=0.01%)，默认2bp
+	EntryPostOnlyOffsetBps float64 `json:"entry_post_only_offset_bps"`
+	// EntryPostOnlyTimeoutSec 挂单超时秒数，超时撤单并市价补，默认300
+	EntryPostOnlyTimeoutSec int `json:"entry_post_only_timeout_sec"`
+	// EntryPullbackEnabled 收盘确认后不追价：在交叉根区间内挂限价等回踩，
+	// 成交按 maker 计费；等不到就放弃这一次信号，绝不市价追。
+	EntryPullbackEnabled bool `json:"entry_pullback_enabled"`
+	// EntryPullbackRatio 回踩挂单位置，0=交叉根最低价，0.5=中位（默认），1=最高价。
+	EntryPullbackRatio float64 `json:"entry_pullback_ratio"`
+	// EntryPullbackTimeoutSec 回踩限价有效秒数，超时撤单不市价补，默认 900（一根 15m）。
+	EntryPullbackTimeoutSec int `json:"entry_pullback_timeout_sec"`
 
 	// Contract burn
 	BurnGlobalEnabled    bool    `json:"burn_global_enabled"`
@@ -206,10 +242,29 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 
 	p.OpenMacdEnabled = boolVal(raw, "open_macd_enabled", false)
 	p.OpenMacdPeriod = strVal(raw, "open_macd_period", "close")
+	p.OpenMacdTrigger = strings.ToLower(strings.TrimSpace(strVal(raw, "open_macd_trigger", "cross_close")))
+	switch p.OpenMacdTrigger {
+	case "dif_turn", "trend_breakout":
+	default:
+		p.OpenMacdTrigger = "cross_close"
+	}
+	p.OpenBreakoutLookback = numInt(raw, "open_breakout_lookback", 3)
+	if p.OpenBreakoutLookback < 1 {
+		p.OpenBreakoutLookback = 1
+	}
+	if p.OpenBreakoutLookback > 20 {
+		p.OpenBreakoutLookback = 20
+	}
 	p.OpenCounterEmaEnabled = boolVal(raw, "open_counter_ema_enabled", false)
 	p.OpenCounterEmaPeriod = strVal(raw, "open_counter_ema_period", "close")
 	p.OpenTrendEmaEnabled = boolVal(raw, "open_trend_ema_enabled", false)
 	p.OpenTrendEmaPeriod = strVal(raw, "open_trend_ema_period", "close")
+	p.OpenTrendGateMode = strings.ToLower(strings.TrimSpace(strVal(raw, "open_trend_gate_mode", "strict")))
+	switch p.OpenTrendGateMode {
+	case "dif_slope":
+	default:
+		p.OpenTrendGateMode = "strict"
+	}
 	p.OpenBollingerEnabled = boolVal(raw, "open_bollinger_enabled", false)
 	p.OpenBollingerPeriod = strVal(raw, "open_bollinger_period", "close")
 
@@ -264,6 +319,13 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 	// MACD 12/26/9、EMA 5/15；存在且为正数（posInt 兜底）才覆盖。
 	p.MacdFast, p.MacdSlow, p.MacdSignal = 12, 26, 9
 	p.EmaFast, p.EmaSlow = 5, 15
+	// 顶层 ema_fast/ema_slow（前端"趋势EMA"卡片直写）优先于 indicator_params。
+	if v := numInt(raw, "ema_fast", 0); v > 0 {
+		p.EmaFast = v
+	}
+	if v := numInt(raw, "ema_slow", 0); v > 0 {
+		p.EmaSlow = v
+	}
 	p.BollingerPeriod, p.BollingerStd = 20, 2
 	if p.IndicatorParams != nil {
 		if sub, _ := p.IndicatorParams["macd"].(map[string]any); sub != nil {
@@ -276,7 +338,7 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 			p.BollingerStd = posFloat(sub, "std", p.BollingerStd)
 		}
 		// EMA 双均线：ema_cross 优先，存量 trend_long/trend_short 记录回退。
-		for _, ik := range []string{"ema_cross", "trend_long", "trend_short"} {
+		for _, ik := range []string{"ema_cross", "trend_ema", "trend_long", "trend_short"} {
 			sub, _ := p.IndicatorParams[ik].(map[string]any)
 			if sub == nil {
 				continue
@@ -326,12 +388,23 @@ func ParseCRAParams(configJSON string) (*CRAParams, error) {
 	p.StopLossEnabled = boolVal(raw, "stop_loss_enabled", false)
 	p.StopLossType = strVal(raw, "stop_loss_type", "ratio")
 	p.StopLossRatio = numFloat(raw, "stop_loss_ratio", 0)
+	p.RiskPerTradePct = numFloat(raw, "risk_per_trade_pct", 0)
 	p.StopLossAmount = numFloat(raw, "stop_loss_amount", 0)
 	p.StopLossPrice = numFloat(raw, "stop_loss_price", 0)
 
 	p.ReverseTakeProfitPeriod = strVal(raw, "reverse_take_profit_period", "close")
 	p.ReverseStopLoss = boolVal(raw, "reverse_stop_loss", false)
+	p.ReverseTPMinProfit = numFloat(raw, "reverse_tp_min_profit", 0.0015)
+	if p.ReverseTPMinProfit < 0 {
+		p.ReverseTPMinProfit = 0
+	}
 
+	p.EntryOrderMode = strVal(raw, "entry_order_mode", "market")
+	p.EntryPostOnlyOffsetBps = numFloat(raw, "entry_post_only_offset_bps", 2)
+	p.EntryPostOnlyTimeoutSec = numInt(raw, "entry_post_only_timeout_sec", 300)
+	p.EntryPullbackEnabled = boolVal(raw, "entry_pullback_enabled", false)
+	p.EntryPullbackRatio = numFloat(raw, "entry_pullback_ratio", 0.5)
+	p.EntryPullbackTimeoutSec = numInt(raw, "entry_pullback_timeout_sec", 900)
 	p.BurnGlobalEnabled = boolVal(raw, "burn_global_enabled", false)
 	p.BurnGlobalThreshold = numInt(raw, "burn_global_threshold", 5)
 	p.BurnGlobalCloseRatio = numFloat(raw, "burn_global_close_ratio", defaultBurnGlobalCloseRatio)
@@ -455,11 +528,14 @@ func posFloat(m map[string]any, key string, def float64) float64 {
 
 // Validate checks CRA params against frontend/CRA constraints.
 func (p *CRAParams) Validate() error {
-	if p.FirstOrderAmount < 1 || p.FirstOrderAmount > 10000 {
-		return fmt.Errorf("first_order_amount must be between 1 and 10000")
+	if p.FirstOrderAmount <= 0 || p.FirstOrderAmount > 10000 {
+		return fmt.Errorf("first_order_amount must be greater than 0 and at most 10000")
 	}
-	if p.FirstOrderMultiplier < 1 || p.FirstOrderMultiplier > 10 {
-		return fmt.Errorf("first_order_multiplier must be between 1 and 10")
+	if p.RiskPerTradePct < 0 || p.RiskPerTradePct > 5 {
+		return fmt.Errorf("risk_per_trade_pct must be between 0 and 5")
+	}
+	if p.FirstOrderMultiplier <= 0 || p.FirstOrderMultiplier > 10 {
+		return fmt.Errorf("first_order_multiplier must be greater than 0 and at most 10")
 	}
 	if p.OrderCount < 0 || p.OrderCount > 20 {
 		return fmt.Errorf("order_count must be between 0 and 20")
@@ -477,6 +553,14 @@ func (p *CRAParams) Validate() error {
 	}
 	if p.BurnGlobalCloseRatio < 0.1 || p.BurnGlobalCloseRatio > 0.9 {
 		return fmt.Errorf("burn_global_close_ratio must be between 0.1 and 0.9")
+	}
+	if p.EntryPullbackEnabled {
+		if p.EntryPullbackRatio < 0 || p.EntryPullbackRatio > 1 {
+			return fmt.Errorf("entry_pullback_ratio must be between 0 and 1")
+		}
+		if p.EntryPullbackTimeoutSec < 0 || p.EntryPullbackTimeoutSec > 86400 {
+			return fmt.Errorf("entry_pullback_timeout_sec must be between 0 and 86400")
+		}
 	}
 	return nil
 }

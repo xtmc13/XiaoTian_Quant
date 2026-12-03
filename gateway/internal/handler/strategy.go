@@ -651,6 +651,49 @@ func CreateStrategyConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// preservedConfigKeys 是「老前端不认识、重存会丢」的新增键。
+// 背景（2026-12-01 实证）：手机浏览器缓存旧增加包，用户在编辑页点保存时整包
+// config 不带这些键，服务端整体替换 config_json 后 open_macd_trigger /
+// open_trend_ema_enabled 等被静默清空，策略悄悄退回「等收盘金叉」的旧口径。
+// 规则：入参缺失 ⇒ 沿用库里的值；入参显式给了值（含 false / 0）⇒ 以入参为准，
+// 保持 PUT 的整体替换语义。
+var preservedConfigKeys = []string{
+	"open_macd_trigger",
+	"open_breakout_lookback",
+	"open_trend_ema_enabled",
+	"open_trend_ema_period",
+	"open_trend_gate_mode",
+	"reverse_tp_min_profit",
+	"entry_pullback_enabled",
+	"entry_pullback_ratio",
+	"entry_pullback_timeout_sec",
+}
+
+func preserveRecentConfigKeys(incoming map[string]any, existingJSON string) {
+	if incoming == nil || strings.TrimSpace(existingJSON) == "" {
+		return
+	}
+	var existing map[string]any
+	if err := json.Unmarshal([]byte(existingJSON), &existing); err != nil {
+		return
+	}
+	for _, k := range preservedConfigKeys {
+		if _, has := incoming[k]; has {
+			continue
+		}
+		if v, ok := existing[k]; ok {
+			incoming[k] = v
+		}
+	}
+	// indicator_params.trend_ema 同理：老前端只回传它认识的那部分指标参数。
+	if _, has := incoming["indicator_params"]; has {
+		return
+	}
+	if v, ok := existing["indicator_params"]; ok {
+		incoming["indicator_params"] = v
+	}
+}
+
 func UpdateStrategyConfig(c *gin.Context) {
 	id := c.Param("id")
 	var body map[string]any
@@ -693,6 +736,7 @@ func UpdateStrategyConfig(c *gin.Context) {
 		item["strategy_mode"] = v
 	}
 	if config, ok := body["config"].(map[string]any); ok {
+		preserveRecentConfigKeys(config, getString(item, "config_json", ""))
 		mergeEngineSchedulingKeys(config, body)
 		data, _ := json.Marshal(config)
 		item["config_json"] = string(data)
@@ -760,6 +804,10 @@ func UpdateStrategyConfig(c *gin.Context) {
 	persistStrategyConfigToDB(item)
 	// 策略级 protections 热重载：运行中的策略按新 config_json 重建/清除
 	refreshStrategyProtection(id, item)
+	// 参数热重载（保存即生效）：杠杆/首单金额/止盈止损等只在 Start 时快照进
+	// 内存，只写库会让运行中的实例继续按旧参数下单（实证：改杠杆后首单名义
+	// 仍按旧值算，被本地 MIN_NOTIONAL 拦掉）。空仓立即重建，持仓则挂起等平仓。
+	go ReloadStrategyAfterUpdate(id)
 	resp := gin.H{"status": "ok"}
 	if em, ok := body["execution_mode"].(string); ok && strings.ToLower(strings.TrimSpace(em)) != "paper" && getString(item, "execution_mode", "") == "paper" {
 		resp["forced_paper"] = true
@@ -891,8 +939,8 @@ func checkStrategyTypeConfigMatch(stype string, cfg map[string]any, explicitType
 		if !explicitType {
 			return nil
 		}
-		if getFloat(cfg, "first_order_amount", 0) < 1 {
-			return fmt.Errorf("参数与策略类型不匹配：%s 策略需要 first_order_amount（首单金额≥1）", stype)
+		if getFloat(cfg, "first_order_amount", 0) <= 0 {
+			return fmt.Errorf("参数与策略类型不匹配：%s 策略需要 first_order_amount（首单金额>0）", stype)
 		}
 		addDisabled := false
 		if v, ok := cfg["enable_add_position"].(bool); ok && !v {
@@ -1240,6 +1288,7 @@ func BatchDeleteConfigs(c *gin.Context) {
 // 之后每 60s 复查一次（防御启动时行情/组件未就绪导致的恢复失败）。
 // 此前服务器每次重启后策略都处于"DB 说 running、引擎是空"的假死状态。
 func ResumeRunningStrategiesLoop() {
+	startPendingReloadLoop()
 	resume := func() {
 		for _, item := range store.GetStrategyConfigs() {
 			if getString(item, "status", "") != "running" {
@@ -2254,7 +2303,11 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 	// 实盘保持 9-16 定的名义投入口径不动。
 	// 另透出 total_fees / funding_fee 与按配置 mmr 推算的强平价、维持保证金率，
 	// 并在 risk_data_source 写明来源；绝不把交易所账户级实时值编造成估算值。
-	if mode := strings.ToLower(getString(it, "execution_mode", getString(it, "mode", ""))); mode == "paper" {
+	// 实盘同样走账本口径（2026-12-01 修复）：成交由 reconcile 从交易所回填到
+	// trades 后，实盘策略的保证金/权益/已实现/费用与模拟盘同源可算；此前只有
+	// paper 分支装配，实盘面板因此全部显示「未上报」，并用 initial_capital
+	// 冒充保证金（0.1U 首单 × 100x 显示成 10U、占用率 100%）。
+	if mode := strings.ToLower(getString(it, "execution_mode", getString(it, "mode", ""))); mode == "paper" || mode == "live" {
 		if sym := getString(it, "symbol", ""); sym != "" {
 			mark := 0.0
 			if appCtx := app.Get(); appCtx != nil && appCtx.BinanceWS != nil {
@@ -2321,10 +2374,20 @@ func normalizeStrategyConfig(it map[string]any) map[string]any {
 					}
 					result["maintenance_margin_rate"] = cm.MaintenanceMarginRate
 					result["liquidation_price"] = cm.CalculateLiquidationPriceWithFees(d.AvgCost, side, lev, feeRate)
-					result["risk_data_source"] = "强平价/维持保证金率按 contract_defaults 配置 mmr + 成交账本均价与杠杆推算，非交易所账户实时值；费用为账本逐笔计提；资金费 paper 未结算按 0"
+					src := "强平价/维持保证金率按 contract_defaults 配置 mmr + 成交账本均价与杠杆推算，非交易所账户实时值；费用优先取交易所实收佣金（userTrades.commission），未回填时按费率计提"
+					if mode == "live" {
+						src = "实盘：保证金=名义/杠杆，盈亏按成交账本计算；手续费取交易所实收佣金（userTrades.commission 逐笔回填，taker 0.05%），不再按 0.1% 计提；强平价/维持保证金率为按配置 mmr 的推算值，非交易所 positionRisk 实时值"
+					}
+					result["risk_data_source"] = src
 				} else {
 					result["risk_data_source"] = "费用为成交账本逐笔双边计提；资金费 paper 未结算按 0；现货或空仓策略无强平价"
 				}
+			}
+			// 实盘全仓口径（2026-12-01）：账户级权益/保证金占用率/强平价只能取交易所
+			// /fapi/v2/account + /fapi/v2/positionRisk。上面按配置 mmr 与单策略保证金
+			// 推算的强平价，在全仓共用一份权益时没有意义，有真实值时覆盖它。
+			if mode == "live" {
+				attachLiveRiskToStrategyView(result, strings.ToUpper(strings.TrimSpace(getString(it, "symbol", ""))), allowShort)
 			}
 		}
 	}

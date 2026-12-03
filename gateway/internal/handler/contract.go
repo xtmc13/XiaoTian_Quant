@@ -56,6 +56,59 @@ func ContractLeverageGet(c *gin.Context) {
 // The leverage is applied on the exchange itself. A 200 response means the
 // venue acknowledged the change; nothing is persisted locally, so GET
 // /contract/leverage intentionally keeps returning null.
+// ContractOrderTest 是合约下单的交易所侧预校验（POST /fapi/v1/order/test）：
+// 走真实签名与真实 exchangeInfo 规则校验（步进/精度/最小名义/权限），
+// 但不会下单、不占用保证金、不产生仓位。用于「参数到底能不能发出去」的确认。
+func ContractOrderTest(c *gin.Context) {
+	var req struct {
+		Symbol       string  `json:"symbol"`
+		Side         string  `json:"side"`
+		OrderType    string  `json:"order_type"`
+		Qty          float64 `json:"qty"`
+		Price        float64 `json:"price"`
+		PositionSide string  `json:"position_side"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid json: " + err.Error()})
+		return
+	}
+	symbol := strings.ToUpper(strings.TrimSpace(req.Symbol))
+	side := strings.ToUpper(strings.TrimSpace(req.Side))
+	if side == "" {
+		side = "BUY"
+	}
+	orderType := strings.ToUpper(strings.TrimSpace(req.OrderType))
+	if orderType == "" {
+		orderType = "MARKET"
+	}
+	posSide := strings.ToUpper(strings.TrimSpace(req.PositionSide))
+	if symbol == "" || req.Qty <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "symbol 与 qty(>0) 必填"})
+		return
+	}
+	apiKey, secret, _ := adapter.GetCredential("binance")
+	if apiKey == "" || secret == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "binance API Key 未配置"})
+		return
+	}
+	ad := adapter.NewBinanceAdapter(apiKey, secret, false)
+	res, err := ad.ValidateFuturesOrder(symbol, side, orderType, req.Price, req.Qty, posSide)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"success": false,
+			"message": err.Error(),
+			"request": gin.H{"symbol": symbol, "side": side, "type": orderType, "qty": req.Qty, "price": req.Price, "position_side": posSide},
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success":  true,
+		"message":  "交易所预校验通过（未下单、未占资金）",
+		"request":  gin.H{"symbol": symbol, "side": side, "type": orderType, "qty": req.Qty, "price": req.Price, "position_side": posSide},
+		"exchange": res,
+	})
+}
+
 func ContractLeverageSet(c *gin.Context) {
 	var req struct {
 		Leverage float64 `json:"leverage" binding:"required,min=1,max=125"`

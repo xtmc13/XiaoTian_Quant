@@ -128,10 +128,10 @@ func GetCombo(c *gin.Context) {
 // CreateCombo creates a new strategy combo.
 func CreateCombo(c *gin.Context) {
 	var body struct {
-		Name            string                `json:"name"`
-		Symbol          string                `json:"symbol"`
+		Name            string                 `json:"name"`
+		Symbol          string                 `json:"symbol"`
 		Members         []strategy.ComboMember `json:"members"`
-		AggregationMode string                `json:"aggregation_mode"`
+		AggregationMode string                 `json:"aggregation_mode"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"detail": "invalid json"})
@@ -181,10 +181,10 @@ func UpdateCombo(c *gin.Context) {
 	}
 
 	var body struct {
-		Name            string                `json:"name"`
-		Symbol          string                `json:"symbol"`
+		Name            string                 `json:"name"`
+		Symbol          string                 `json:"symbol"`
 		Members         []strategy.ComboMember `json:"members"`
-		AggregationMode string                `json:"aggregation_mode"`
+		AggregationMode string                 `json:"aggregation_mode"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"detail": "invalid json"})

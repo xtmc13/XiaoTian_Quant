@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -16,6 +17,8 @@ type MarketDataService struct {
 	httpClient *http.Client
 	cache      map[string]*CachedKlines
 	mu         sync.RWMutex
+	allTk      []map[string]any
+	allTkAt    time.Time
 }
 
 type CachedKlines struct {
@@ -98,6 +101,41 @@ func (m *MarketDataService) FetchKlines(symbol, interval string, limit int) ([]m
 	return klines, nil
 }
 
+// GetDepthUsdt 返回买卖前 limit 档的累计名义金额（USDT），用于池子的流动性复核。
+func (m *MarketDataService) GetDepthUsdt(symbol string, limit int) (bid, ask float64, err error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	u := fmt.Sprintf("https://api.binance.com/api/v3/depth?symbol=%s&limit=%d", symbol, limit)
+	resp, err := m.httpClient.Get(u)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, 0, err
+	}
+	var raw struct {
+		Bids [][2]string `json:"bids"`
+		Asks [][2]string `json:"asks"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return 0, 0, err
+	}
+	for _, b := range raw.Bids {
+		q, _ := strconv.ParseFloat(b[0], 64)
+		amt, _ := strconv.ParseFloat(b[1], 64)
+		bid += q * amt
+	}
+	for _, a := range raw.Asks {
+		q, _ := strconv.ParseFloat(a[0], 64)
+		amt, _ := strconv.ParseFloat(a[1], 64)
+		ask += q * amt
+	}
+	return bid, ask, nil
+}
+
 // GetTicker fetches 24hr ticker for a symbol.
 func (m *MarketDataService) GetTicker(symbol string) (map[string]any, error) {
 	u := fmt.Sprintf("https://api.binance.com/api/v3/ticker/24hr?symbol=%s", symbol)
@@ -111,6 +149,33 @@ func (m *MarketDataService) GetTicker(symbol string) (map[string]any, error) {
 	var ticker map[string]any
 	json.Unmarshal(body, &ticker)
 	return ticker, nil
+}
+
+// GetAllTickers 一次拉全市场 24h 快照（一个请求，权重 80），60s 缓存。
+// 全市场粗筛用它，不要逐币调 GetTicker，否则几百个请求直接把权重打爆。
+func (m *MarketDataService) GetAllTickers() ([]map[string]any, error) {
+	m.mu.Lock()
+	if m.allTk != nil && time.Since(m.allTkAt) < 60*time.Second {
+		out := m.allTk
+		m.mu.Unlock()
+		return out, nil
+	}
+	m.mu.Unlock()
+
+	resp, err := http.Get("https://api.binance.com/api/v3/ticker/24hr")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var raw []map[string]any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.allTk, m.allTkAt = raw, time.Now()
+	m.mu.Unlock()
+	return raw, nil
 }
 
 // GetMultipleTickers fetches tickers for multiple symbols.
@@ -285,4 +350,3 @@ func sqrt(x float64) float64 {
 	}
 	return r
 }
-

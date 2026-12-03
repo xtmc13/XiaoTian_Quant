@@ -10,7 +10,7 @@ import (
 func stubError(exchangeName, method string) error {
 	return fmt.Errorf(
 		"%s adapter is a stub (%s): real trading not yet implemented. "+
-		"Only Binance/OKX/Bybit have live trading support.",
+			"Only Binance/OKX/Bybit have live trading support.",
 		exchangeName, method,
 	)
 }

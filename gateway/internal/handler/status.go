@@ -117,6 +117,9 @@ func ComponentHealth(c *gin.Context) {
 	}
 
 	// Exchange adapter
+	if appCtx.MarketWatch != nil {
+		components["market_freshness"] = appCtx.MarketWatch.Overall()
+	}
 	if appCtx.BinanceWS != nil {
 		components["binance_ws"] = "healthy"
 	} else {
@@ -177,8 +180,8 @@ func ComponentHealth(c *gin.Context) {
 			})
 		} else if m, ok := status.(map[string]any); ok {
 			result = append(result, map[string]any{
-				"name":   name,
-				"status": "healthy",
+				"name":    name,
+				"status":  "healthy",
 				"message": fmt.Sprintf("%v", m),
 			})
 		}

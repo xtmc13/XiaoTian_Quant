@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/xiaotian-quant/gateway/internal/event"
+	"github.com/xiaotian-quant/gateway/internal/market"
 	"github.com/xiaotian-quant/gateway/internal/store"
 	"github.com/xiaotian-quant/gateway/internal/strategy"
 	"github.com/xiaotian-quant/gateway/internal/strategy/cra"
-	"github.com/xiaotian-quant/gateway/internal/market"
 )
 
 // ── H4（2026-10-10）场景 B：同 symbol 已有策略占用 K 线供给管时，新策略的

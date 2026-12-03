@@ -17,13 +17,13 @@ func GetNotifyChannels(c *gin.Context) {
 	_ = history
 
 	channels := []gin.H{
-		{"name": "log",    "enabled": true,  "configured": true},
-		{"name": "email",  "enabled": isEnvSet("SMTP_HOST"),  "configured": isEnvSet("SMTP_HOST")},
-		{"name": "lark",   "enabled": isEnvSet("LARK_WEBHOOK"),  "configured": isEnvSet("LARK_WEBHOOK")},
+		{"name": "log", "enabled": true, "configured": true},
+		{"name": "email", "enabled": isEnvSet("SMTP_HOST"), "configured": isEnvSet("SMTP_HOST")},
+		{"name": "lark", "enabled": isEnvSet("LARK_WEBHOOK"), "configured": isEnvSet("LARK_WEBHOOK")},
 		{"name": "dingtalk", "enabled": isEnvSet("DINGTALK_WEBHOOK"), "configured": isEnvSet("DINGTALK_WEBHOOK")},
 		{"name": "telegram", "enabled": isEnvSet("TELEGRAM_BOT_TOKEN"), "configured": isEnvSet("TELEGRAM_BOT_TOKEN") && isEnvSet("TELEGRAM_CHAT_ID")},
-		{"name": "discord",  "enabled": isEnvSet("DISCORD_WEBHOOK_URL"), "configured": isEnvSet("DISCORD_WEBHOOK_URL")},
-		{"name": "sms",      "enabled": isEnvSet("TWILIO_ACCOUNT_SID") && isEnvSet("TWILIO_AUTH_TOKEN") && isEnvSet("TWILIO_FROM_NUMBER"),
+		{"name": "discord", "enabled": isEnvSet("DISCORD_WEBHOOK_URL"), "configured": isEnvSet("DISCORD_WEBHOOK_URL")},
+		{"name": "sms", "enabled": isEnvSet("TWILIO_ACCOUNT_SID") && isEnvSet("TWILIO_AUTH_TOKEN") && isEnvSet("TWILIO_FROM_NUMBER"),
 			"configured": isEnvSet("TWILIO_ACCOUNT_SID") && isEnvSet("TWILIO_AUTH_TOKEN") && isEnvSet("TWILIO_FROM_NUMBER") && isEnvSet("TWILIO_TO_NUMBER")},
 	}
 
@@ -252,8 +252,8 @@ func SendCustomNotification(c *gin.Context) {
 			errStrs = append(errStrs, e.Error())
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"status":  "partial",
-			"errors":  errStrs,
+			"status": "partial",
+			"errors": errStrs,
 		})
 		return
 	}

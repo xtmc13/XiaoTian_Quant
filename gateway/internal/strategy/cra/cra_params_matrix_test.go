@@ -533,9 +533,9 @@ func TestCRAMatrixOpenRangeBandParam(t *testing.T) {
 	}
 }
 
-// indicator_params.ema_cross.fast/slow 进开仓顺势 EMA 门槛：同一"阴跌后弱反弹"
-// 序列，默认 5/15（快线仍压慢线之下）拦截，自定义 2/5（快线已上慢线且收盘站
-// 稳）放行——参数确实进入引擎判定。
+// 2026-12-02 还原：趋势 EMA 前置闸门已整体移除（用户："前面不要加任何拦截"）。
+// 同一"阴跌后弱反弹"序列，即使 open_trend_ema_enabled=true 且 EMA 反向，
+// 也不再拦截首单——该参数仍可解析（存量配置不报错），但对开仓不再生效。
 func TestCRAMatrixOpenTrendEmaTunables(t *testing.T) {
 	start := func(extra map[string]any) *BaseCRAStrategy {
 		t.Helper()
@@ -569,14 +569,14 @@ func TestCRAMatrixOpenTrendEmaTunables(t *testing.T) {
 		return s
 	}
 	dip := trendDipRallySeries()
-	if sig := feedBars(t, start(nil), dip...); sig != nil {
-		t.Fatalf("default EMA 5/15 must block long on dip rally (fast below slow), got %+v", sig)
+	if sig := feedBars(t, start(nil), dip...); sig == nil || sig.Direction != "LONG" {
+		t.Fatalf("趋势EMA闸门已移除，默认 5/15 不应再拦截，got %+v", sig)
 	}
 	sig := feedBars(t, start(map[string]any{
 		"indicator_params": map[string]any{"ema_cross": map[string]any{"fast": 2, "slow": 5}},
 	}), dip...)
 	if sig == nil || sig.Direction != "LONG" {
-		t.Fatalf("custom EMA 2/5 must confirm long on dip rally, got %+v", sig)
+		t.Fatalf("趋势EMA闸门已移除，自定义 2/5 也应直接放行，got %+v", sig)
 	}
 }
 

@@ -937,6 +937,12 @@ export function BotsCenter() {
           {/* AI 相关入口（AI 研究导航组已精简，入口迁入机器人中心） */}
           <span className="ml-auto flex items-center gap-2">
             <button
+              onClick={() => navigate('/bots/dip')}
+              className="px-3 py-1.5 rounded-full text-xs text-quant-gold border border-quant-gold/40 hover:bg-quant-gold/10 transition-colors"
+            >
+              现货抄底机器人 →
+            </button>
+            <button
               onClick={() => navigate('/bots/ai')}
               className="px-3 py-1.5 rounded-full text-xs text-muted-foreground border border-quant-border hover:text-foreground transition-colors"
             >
@@ -1258,16 +1264,23 @@ function StrategyRuntimeSummaryBody({
   const m = derivePositionMetrics(s)
   const notes = describeConsistency(m.consistency)
   const sourceLabel = isLoading ? '行情加载中' : describePriceSource(s.priceSource)
+  /**
+   * 保证金占用率：实盘优先用交易所真实值（初始保证金 ÷ 账户权益，全仓账户口径）；
+   * 未接入/模拟盘回退「权益 ÷ 保证金」的比例（这是策略自身口径，不是账户占用率）。
+   */
   const equityToMargin =
     s.equity != null && s.margin != null && s.margin > 0 ? (s.equity / s.margin) * 100 : null
-  const barPct = equityToMargin == null ? 0 : Math.max(0, Math.min(100, equityToMargin))
+  const marginUsage = s.marginUsagePct ?? equityToMargin
+  const marginUsageIsExchange = s.marginUsagePct != null
+  const barPct = marginUsage == null ? 0 : Math.max(0, Math.min(100, marginUsage))
   const barColor =
     (m.netPnl ?? 0) > 0 ? 'bg-quant-green' : (m.netPnl ?? 0) < 0 ? 'bg-quant-red' : 'bg-quant-gold'
   /* 距强平：当前价到强平价的百分比距离，由真实强平价与标记价推导，不填估算值 */
   const liqDistance =
-    s.liquidationPrice != null && s.markPrice != null && s.markPrice > 0
+    s.distToLiqPct ??
+    (s.liquidationPrice != null && s.markPrice != null && s.markPrice > 0
       ? (Math.abs(s.liquidationPrice - s.markPrice) / s.markPrice) * 100
-      : null
+      : null)
   const baseAsset = s.symbol?.split('/')[0] ?? null
 
   /* 止盈：目标价由快照真实均价 × 配置档位算出，回撤取移动止盈首档； */
@@ -1327,7 +1340,8 @@ function StrategyRuntimeSummaryBody({
         <div className="mt-4">
           <div className="mb-2 flex items-baseline justify-between gap-3 text-[12px] leading-4 text-muted-foreground">
             <span className="truncate">
-              保证金占用率 <span className="font-mono tabular-nums text-foreground">{fmtPct(equityToMargin)}</span>
+              {marginUsageIsExchange ? '保证金占用率（交易所）' : '保证金占用率'}{' '}
+              <span className="font-mono tabular-nums text-foreground">{fmtPct(marginUsage)}</span>
             </span>
             {liqDistance != null && (
               <span className="shrink-0 text-right font-mono tabular-nums">
@@ -1387,16 +1401,41 @@ function StrategyRuntimeSummaryBody({
         />
       </SummarySection>
 
-      <SummarySection title="风控与订单" hint="未上报字段不填估算值">
-        <SummaryStat label="占用保证金" value={fmtMoney(s.margin)} hint="账本占用保证金" />
+      <SummarySection
+        title="风控与订单"
+        hint={s.riskSnapshotAt ? `交易所快照 ${new Date(s.riskSnapshotAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '未上报字段不填估算值'}
+      >
+        <SummaryStat label="占用保证金" value={fmtMoney(s.margin)} hint="本策略账本占用保证金" />
+        <SummaryStat
+          label="账户权益（全仓）"
+          value={fmtMoney(s.accountEquity)}
+          note={s.accountEquity == null ? '未上报' : '交易所'}
+          hint="交易所 totalMarginBalance，多策略共用"
+        />
+        <SummaryStat
+          label="真实占用率"
+          value={fmtPct(s.marginUsagePct)}
+          note={s.marginUsagePct == null ? '未上报' : '交易所'}
+          hint="初始保证金 ÷ 账户权益"
+        />
+        <SummaryStat
+          label="维持保证金"
+          value={fmtMoney(s.accountMaintMargin)}
+          note={s.accountMaintMargin == null ? '未上报' : '交易所'}
+          hint="交易所 totalMaintMargin"
+        />
+        <SummaryStat
+          label="强平价"
+          value={fmtPrice(s.liquidationPrice)}
+          note={s.liquidationPriceSource === 'exchange' ? '交易所' : s.liquidationPrice != null ? '推算' : undefined}
+          hint={s.liquidationPriceSource === 'exchange' ? 'positionRisk 实时值（全仓）' : '配置 mmr + 账本均价/杠杆推算'}
+        />
         <SummaryStat
           label="维持保证金率"
           value={fmtPct(s.maintenanceMarginRate != null ? s.maintenanceMarginRate * 100 : null)}
-          note={s.maintenanceMarginRate != null ? '配置默认' : undefined}
-          hint="非账户实时值"
+          note={s.maintenanceMarginRate != null ? (s.liquidationPriceSource === 'exchange' ? '交易所' : '配置默认') : undefined}
+          hint={s.liquidationPriceSource === 'exchange' ? 'maintMargin ÷ 名义仓位' : '非账户实时值'}
         />
-        <SummaryStat label="强平价（推算）" value={fmtPrice(s.liquidationPrice)} hint="配置 mmr + 账本均价/杠杆" />
-        <SummaryStat label="资金费" value={fmtMoney(s.fundingFee)} note="未结算" hint="paper 账本未结算，真实为 0" />
         <SummaryStat label="距强平" value={fmtPct(liqDistance)} hint="|强平价 − 标记价| ÷ 标记价" />
         <SummaryStat label="保证金率" value={fmtPct(m.marginRate)} hint="保证金 ÷ 名义仓位" />
 

@@ -32,6 +32,12 @@ export const CRA_INDICATOR_PERIOD_OPTIONS: { value: CRAIndicatorPeriod; label: s
 export interface CRAParams {
   // ── 开仓设置 ──
   firstOrderPrice: number
+  // ── 进场挂单（回踩 maker）──
+  entryPullbackEnabled: boolean
+  /** 回踩位置：0=交叉根最低，100=最高（50=中位） */
+  entryPullbackRatio: number
+  /** 挂单有效时长（分钟），默认 15 = 一根 15m */
+  entryPullbackTimeoutMin: number
   firstOrderAmount: number
   firstOrderMultiplier: number
   tradeCountMode: 'single' | 'cycle'
@@ -56,6 +62,15 @@ export interface CRAParams {
   openCounterEmaPeriod: CRAIndicatorPeriod
   openTrendEmaEnabled: boolean
   openTrendEmaPeriod: CRAIndicatorPeriod
+  /** 趋势 EMA 快/慢线（趋势判定区块，排在开仓指标之前） */
+  trendEmaFast: number
+  trendEmaSlow: number
+  /** 进场触发口径：cross_close=等收盘金叉（最迟）/dif_turn=DIF 拐头/trend_breakout=突破前N根高点 */
+  openMacdTrigger: 'cross_close' | 'dif_turn' | 'trend_breakout'
+  /** trend_breakout 的回看根数（1~20） */
+  openBreakoutLookback: number
+  /** 趋势闸门强度：strict=EMA 排列+收盘站边（默认）；dif_slope=只看 DIF 斜率（提前量） */
+  openTrendGateMode: 'strict' | 'dif_slope' 
   // 布林带开仓门槛（引擎 2026-10-09 新增；默认关闭零行为变化）
   openBollingerEnabled: boolean
   openBollingerPeriod: CRAIndicatorPeriod
@@ -103,6 +118,9 @@ export interface CRAParams {
 
 export const DEFAULT_CRA_PARAMS: CRAParams = {
   firstOrderPrice: 0,
+  entryPullbackEnabled: false,
+  entryPullbackRatio: 50,
+  entryPullbackTimeoutMin: 15,
   firstOrderAmount: 10,
   firstOrderMultiplier: 1,
   // L17：默认循环模式对齐后端（ParseCRAParams/DefaultSpot/DefaultContract
@@ -129,6 +147,11 @@ export const DEFAULT_CRA_PARAMS: CRAParams = {
   openCounterEmaPeriod: '15m',
   openTrendEmaEnabled: false,
   openTrendEmaPeriod: '15m',
+  trendEmaFast: 12,
+  trendEmaSlow: 26,
+  openMacdTrigger: 'cross_close',
+  openBreakoutLookback: 3,
+  openTrendGateMode: 'strict',
   openBollingerEnabled: false,
   openBollingerPeriod: 'close',
   openIndicator: 'none',
@@ -180,8 +203,12 @@ export function withOpenIndicator(
     openMacdPeriod: cfg.open_macd_period as CRAParams['openMacdPeriod'],
     openCounterEmaEnabled: cfg.open_counter_ema_enabled,
     openCounterEmaPeriod: cfg.open_counter_ema_period as CRAParams['openCounterEmaPeriod'],
-    openTrendEmaEnabled: cfg.open_trend_ema_enabled,
-    openTrendEmaPeriod: cfg.open_trend_ema_period as CRAParams['openTrendEmaPeriod'],
+    // 趋势判定已独立成区块（①，排在开仓指标之前）：选进场指标不得覆盖它，
+    // 只有显式选了「趋势」类指标才顺带打开，避免用户先开趋势、再选指标被静默关掉。
+    openTrendEmaEnabled: cfg.open_trend_ema_enabled ? true : base.openTrendEmaEnabled,
+    openTrendEmaPeriod: cfg.open_trend_ema_enabled
+      ? (cfg.open_trend_ema_period as CRAParams['openTrendEmaPeriod'])
+      : base.openTrendEmaPeriod,
     openBollingerEnabled: cfg.open_bollinger_enabled,
     openBollingerPeriod: cfg.open_bollinger_period as CRAParams['openBollingerPeriod'],
   }
@@ -308,9 +335,9 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
             <label className="text-[11px] text-muted-foreground mb-1.5 block">首单额度 (USDT)</label>
             <input
               type="number"
-              min={1}
+              min={0.1}
               max={10000}
-              step={10}
+              step={0.1}
               value={value.firstOrderAmount}
               onChange={(e) => update('firstOrderAmount', Number(e.target.value))}
               className={inputCls}
@@ -367,12 +394,57 @@ export function CRAParamForm({ value, onChange, market, className, openFields = 
           <div className="text-[10px] text-muted-foreground mt-1">0 或留空 = 市价开仓；大于 0 时价格到位才开首单</div>
         </div>
 
+        <div className="rounded-lg border border-quant-border p-3 space-y-3">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={value.entryPullbackEnabled}
+              onChange={(e) => update('entryPullbackEnabled', e.target.checked)}
+              className="rounded"
+            />
+            回踩挂 maker（收盘确认后不追价）
+          </label>
+          <div className="text-[10px] text-muted-foreground">
+            金叉收盘确认后不市价追，改在交叉根区间内挂限价等回踩，成交按 maker 计费；超时未成交直接撤单、放弃本次信号。
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">回踩位置（0=最低 / 100=最高）</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={value.entryPullbackRatio}
+                onChange={(e) =>
+                  update('entryPullbackRatio', Math.min(100, Math.max(0, Number(e.target.value) || 0)))
+                }
+                disabled={!value.entryPullbackEnabled}
+                className={cn(inputCls, !value.entryPullbackEnabled && 'opacity-40')}
+              />
+              <div className="text-[10px] text-muted-foreground mt-1">50 = 交叉根中位（默认）</div>
+            </div>
+            <div>
+              <label className="text-[11px] text-muted-foreground mb-1.5 block">挂单有效（分钟）</label>
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={value.entryPullbackTimeoutMin}
+                onChange={(e) => update('entryPullbackTimeoutMin', Math.max(1, Number(e.target.value) || 0))}
+                disabled={!value.entryPullbackEnabled}
+                className={cn(inputCls, !value.entryPullbackEnabled && 'opacity-40')}
+              />
+              <div className="text-[10px] text-muted-foreground mt-1">15 = 一根 15m</div>
+            </div>
+          </div>
+        </div>
+
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="text-[11px] text-muted-foreground mb-1.5 block">首单加倍</label>
             <input
               type="number"
-              min={1}
+              min={0.1}
               max={10}
               step={0.1}
               value={value.firstOrderMultiplier}
@@ -950,6 +1022,9 @@ interface ApiMovingTPTier {
 
 interface ApiPayload {
   first_order_price: number
+  entry_pullback_enabled: boolean
+  entry_pullback_ratio: number
+  entry_pullback_timeout_sec: number
   first_order_amount: number
   first_order_multiplier: number
   trade_count_mode: 'single' | 'cycle'
@@ -970,6 +1045,9 @@ interface ApiPayload {
   open_counter_ema_period: CRAIndicatorPeriod
   open_trend_ema_enabled: boolean
   open_trend_ema_period: CRAIndicatorPeriod
+  open_macd_trigger?: 'cross_close' | 'dif_turn' | 'trend_breakout'
+  open_breakout_lookback?: number
+  open_trend_gate_mode?: 'strict' | 'dif_slope' 
   open_bollinger_enabled: boolean
   open_bollinger_period: CRAIndicatorPeriod
   add_macd_enabled: boolean
@@ -1000,6 +1078,9 @@ interface ApiPayload {
 export function craParamsToApiPayload(p: CRAParams): ApiPayload {
   return {
     first_order_price: p.firstOrderPrice,
+    entry_pullback_enabled: p.entryPullbackEnabled,
+    entry_pullback_ratio: p.entryPullbackRatio / 100,
+    entry_pullback_timeout_sec: Math.round(p.entryPullbackTimeoutMin * 60),
     first_order_amount: p.firstOrderAmount,
     first_order_multiplier: p.firstOrderMultiplier,
     trade_count_mode: p.tradeCountMode,
@@ -1035,11 +1116,22 @@ export function craParamsToApiPayload(p: CRAParams): ApiPayload {
           open_bollinger_enabled: cfg.open_bollinger_enabled,
           open_bollinger_period: cfg.open_bollinger_period as ApiPayload['open_bollinger_period'],
           open_indicator: cfg.open_indicator,
-          indicator_params: cfg.indicator_params,
+          open_macd_trigger: p.openMacdTrigger,
+          open_breakout_lookback: p.openBreakoutLookback,
+          open_trend_gate_mode: p.openTrendGateMode,
+          indicator_params: p.openTrendEmaEnabled
+            ? {
+                ...(cfg.indicator_params ?? {}),
+                trend_ema: { fast: p.trendEmaFast, slow: p.trendEmaSlow, period: p.openTrendEmaPeriod },
+              }
+            : cfg.indicator_params,
         }
       }
       return {
         open_macd_enabled: p.openMacdEnabled,
+        open_macd_trigger: p.openMacdTrigger,
+        open_breakout_lookback: p.openBreakoutLookback,
+        open_trend_gate_mode: p.openTrendGateMode,
         open_macd_period: p.openMacdPeriod,
         open_counter_ema_enabled: p.openCounterEmaEnabled,
         open_counter_ema_period: p.openCounterEmaPeriod,
@@ -1047,6 +1139,9 @@ export function craParamsToApiPayload(p: CRAParams): ApiPayload {
         open_trend_ema_period: p.openTrendEmaPeriod,
         open_bollinger_enabled: p.openBollingerEnabled,
         open_bollinger_period: p.openBollingerPeriod,
+        indicator_params: p.openTrendEmaEnabled
+          ? { trend_ema: { fast: p.trendEmaFast, slow: p.trendEmaSlow, period: p.openTrendEmaPeriod } }
+          : undefined,
       }
     })(),
     add_macd_enabled: p.addMacdEnabled,
@@ -1081,6 +1176,13 @@ export function apiPayloadToCraParams(payload: Partial<ApiPayload>): CRAParams {
   const detRef = { current: detectOpenIndicator(payload as Record<string, unknown>) }
   return {
     firstOrderPrice: payload.first_order_price ?? base.firstOrderPrice,
+    entryPullbackEnabled: payload.entry_pullback_enabled ?? base.entryPullbackEnabled,
+    entryPullbackRatio:
+      payload.entry_pullback_ratio != null ? payload.entry_pullback_ratio * 100 : base.entryPullbackRatio,
+    entryPullbackTimeoutMin:
+      payload.entry_pullback_timeout_sec != null
+        ? payload.entry_pullback_timeout_sec / 60
+        : base.entryPullbackTimeoutMin,
     firstOrderAmount: payload.first_order_amount ?? base.firstOrderAmount,
     firstOrderMultiplier: payload.first_order_multiplier ?? base.firstOrderMultiplier,
     tradeCountMode: payload.trade_count_mode ?? base.tradeCountMode,
@@ -1132,6 +1234,27 @@ export function apiPayloadToCraParams(payload: Partial<ApiPayload>): CRAParams {
     openCounterEmaPeriod: payload.open_counter_ema_period ?? base.openCounterEmaPeriod,
     openTrendEmaEnabled: payload.open_trend_ema_enabled ?? base.openTrendEmaEnabled,
     openTrendEmaPeriod: payload.open_trend_ema_period ?? base.openTrendEmaPeriod,
+    openTrendGateMode:
+      (payload.open_trend_gate_mode as CRAParams['openTrendGateMode'] | undefined) ??
+      (payload as any).open_trend_gate_mode ??
+      base.openTrendGateMode,
+    openMacdTrigger:
+      (payload.open_macd_trigger as CRAParams['openMacdTrigger'] | undefined) ??
+      (payload as any).open_macd_trigger ??
+      base.openMacdTrigger,
+    openBreakoutLookback: Number(
+      payload.open_breakout_lookback ?? (payload as any).open_breakout_lookback ?? base.openBreakoutLookback
+    ),
+    trendEmaFast: Number(
+      ((payload.indicator_params as Record<string, any> | undefined)?.trend_ema as any)?.fast ??
+        (payload as any).ema_fast ??
+        base.trendEmaFast
+    ),
+    trendEmaSlow: Number(
+      ((payload.indicator_params as Record<string, any> | undefined)?.trend_ema as any)?.slow ??
+        (payload as any).ema_slow ??
+        base.trendEmaSlow
+    ),
     openBollingerEnabled: payload.open_bollinger_enabled ?? base.openBollingerEnabled,
     openBollingerPeriod: payload.open_bollinger_period ?? base.openBollingerPeriod,
     addMacdEnabled: payload.add_macd_enabled ?? base.addMacdEnabled,

@@ -153,6 +153,79 @@ func MACDBearishWithTunables(bars []model.Bar, t MACDTunables) bool {
 	return hist[last-1] >= 0 && hist[last] < 0
 }
 
+// BreakoutConfirmed 趋势跟随进场：方向由趋势闸门（EMA）给出后，要求收盘价
+// 突破前 lookback 根的高点（多）/跌破前 lookback 根的低点（空）才进场。
+// 与"等 MACD 金叉"的本质区别是不要求动量指标先掉头，因此能吃到趋势启动的
+// 第一段（本例 09:45~10:00 就会触发，金叉要等到 10:30）。
+// DIFSlopeAllows 是趋势闸门的"提前量"档（open_trend_gate_mode=dif_slope）：
+// 只要求 MACD 的 DIF 斜率支持该方向——做多 DIF 由降转升、做空由升转降，
+// 不等 EMA 快慢线排列翻转（那要再晚 1~3 根）。本质是用动能拐点替代方向确认，
+// 换来更早的入场，代价是假信号更多。
+func DIFSlopeAllows(bars []model.Bar, t MACDTunables, side PositionSide) bool {
+	t = t.withDefaults()
+	closes := BarsToCloses(bars)
+	if len(closes) < 3 {
+		return false
+	}
+	dif, _, _ := MACD(closes, t.Fast, t.Slow, t.Signal)
+	n := len(dif)
+	if n < 2 {
+		return false
+	}
+	if side == SideShort {
+		return dif[n-1] < dif[n-2]
+	}
+	return dif[n-1] > dif[n-2]
+}
+
+func BreakoutConfirmed(bars []model.Bar, lookback int, side PositionSide) bool {
+	if lookback < 1 {
+		lookback = 3
+	}
+	if len(bars) < lookback+1 {
+		return false
+	}
+	last := len(bars) - 1
+	if side == SideShort {
+		low := bars[last-lookback].Low
+		for i := last - lookback + 1; i < last; i++ {
+			if bars[i].Low < low {
+				low = bars[i].Low
+			}
+		}
+		return bars[last].Close < low
+	}
+	high := bars[last-lookback].High
+	for i := last - lookback + 1; i < last; i++ {
+		if bars[i].High > high {
+			high = bars[i].High
+		}
+	}
+	return bars[last].Close > high
+}
+
+// MACDDifTurnConfirmed 预判式开仓门槛：不要求十字星交叉（那要等收盘那根走完），
+// 只要求 DIF 拐头——多头 DIF 由降转升、空头由升转降。柱体此时仍可能同向为
+// 负/正，属于"动量先拐、价格后确认"的提前量。实盘回测（SOLUSDT 15m，1000 根，
+// 持有 8 根）胜率 66.7%、均值 +0.17%；而"价格拐头但 DIF 仍在降"的样本胜率仅
+// 24.4%（09:45 那根属此类），所以提前量只能用 DIF，不能用单纯价格反弹。
+func MACDDifTurnConfirmed(bars []model.Bar, t MACDTunables, side PositionSide) bool {
+	t = t.withDefaults()
+	closes := BarsToCloses(bars)
+	if len(closes) < 3 {
+		return false
+	}
+	dif, _, _ := MACD(closes, t.Fast, t.Slow, t.Signal)
+	n := len(dif)
+	if n < 3 {
+		return false
+	}
+	if side == SideShort {
+		return dif[n-1] < dif[n-2] && dif[n-2] >= dif[n-3]
+	}
+	return dif[n-1] > dif[n-2] && dif[n-2] <= dif[n-3]
+}
+
 // InflectionUp detects an upward turning point on closes: the latest close
 // rebounds while the previous one was still falling or flat
 // (close[-1] > close[-2] && close[-2] <= close[-3]).

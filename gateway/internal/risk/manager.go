@@ -20,6 +20,8 @@ type Context struct {
 	MarginUsed       float64
 	PositionCount    int
 	NetExposure      float64
+	// OpenStopRisk 为「现有持仓+本单」全部打到止损时的组合亏损额（计价货币）。
+	OpenStopRisk float64
 	DailyOrderCount  int
 	DailyPnL         float64
 	MaxDrawdownPct   float64
@@ -33,6 +35,8 @@ type Context struct {
 	OrderPrice       float64
 	OrderQuantity    float64
 	OrderSide        model.OrderSide
+	// OrderSource 为订单来源标识（策略单形如 signal:<strategy>，人工单为空/manual）。
+	OrderSource string
 	Blacklist        map[string]bool
 
 	// ── Contract fields ──
@@ -245,7 +249,7 @@ func PositionLimit(maxPct float64) CheckFn {
 		maxPct = 50.0
 	}
 	return func(ctx *Context) error {
-		if ctx.TotalEquity <= 0 {
+		if ctx.TotalEquity <= 0 || IsStrategyOrder(ctx) {
 			return nil
 		}
 		notional := ctx.OrderPrice * ctx.OrderQuantity
@@ -271,7 +275,7 @@ func NetExposure(maxPct float64) CheckFn {
 		maxPct = 80.0
 	}
 	return func(ctx *Context) error {
-		if ctx.TotalEquity <= 0 {
+		if ctx.TotalEquity <= 0 || IsStrategyOrder(ctx) {
 			return nil
 		}
 		if ctx.NetExposure > maxPct {
@@ -289,7 +293,7 @@ func MaxDrawdown(maxPct float64) CheckFn {
 	return func(ctx *Context) error {
 		// No equity baseline (fresh account, paper default not yet snapshotted)
 		// or no measured drawdown → nothing meaningful to enforce, allow.
-		if ctx.TotalEquity <= 0 || ctx.MaxDrawdownPct <= 0 {
+		if ctx.TotalEquity <= 0 || ctx.MaxDrawdownPct <= 0 || IsStrategyOrder(ctx) {
 			return nil
 		}
 		if ctx.MaxDrawdownPct > maxPct {
@@ -408,6 +412,12 @@ type Manager struct {
 	riskEvents        []model.RiskAlert
 	resetDay          string
 
+	// UTC 日亏锁存（移植自 swing-sentinel）。utcDay 为当前 UTC 自然日，
+	// utcDayPnL 为当日累计已实现盈亏，utcDayLocked 为锁存标志。
+	utcDay       string
+	utcDayPnL    float64
+	utcDayLocked bool
+
 	// Callback
 	OnRiskAlert func(alert model.RiskAlert)
 }
@@ -431,6 +441,12 @@ type ManagerConfig struct {
 	// MinOrderIntervalMs is the minimum time (in milliseconds) between two
 	// orders on the same symbol. A value <= 0 disables the limit.
 	MinOrderIntervalMs int `json:"min_order_interval_ms"`
+	// PortfolioStopRiskPct 为组合止损风险上限（占权益百分比），按「所有持仓
+	// 同时打到止损」口径汇总；<=0 关闭。
+	PortfolioStopRiskPct float64 `json:"portfolio_stop_risk_pct"`
+	// MaxDailyLossPct 为 UTC 日累计亏损上限（占权益百分比），触达后锁存到下一个
+	// UTC 日；<=0 关闭锁存（只累计不拦截）。
+	MaxDailyLossPct float64 `json:"max_daily_loss_pct"`
 }
 
 func DefaultManagerConfig() ManagerConfig {
@@ -450,6 +466,8 @@ func DefaultManagerConfig() ManagerConfig {
 		MaxVolatilityPct:     2.0,
 		PriceSpikePct:        3.0,
 		MinOrderIntervalMs:   500,
+		MaxDailyLossPct:      2.0,
+		PortfolioStopRiskPct: 0, // 默认关闭：开启需与 R 计价配套，见 PORTFOLIO_STOP_RISK_PCT
 	}
 }
 
@@ -501,6 +519,7 @@ func (m *Manager) buildChecks(cfg ManagerConfig) []CheckFn {
 		ConcurrentOrders(cfg.MaxConcurrentOrders),
 		PositionLimit(cfg.MaxPositionPct),
 		NetExposure(cfg.MaxExposurePct),
+		PortfolioStopRisk(cfg.PortfolioStopRiskPct),
 		MaxDrawdown(cfg.MaxDrawdownPct),
 		ConsecutiveLossesCheck(cfg.MaxConsecutiveLosses),
 		FundingRate(cfg.MaxFundingRatePct),
@@ -532,6 +551,19 @@ func (m *Manager) Check(ctx *Context) error {
 
 	// Update daily counter
 	m.updateDaily()
+
+	// UTC 日亏锁存：触达当日亏损上限后拒绝新开仓，直到下一个 UTC 日。
+	if err := m.checkDailyLossLock(); err != nil {
+		alert := model.RiskAlert{
+			Level:     "CRITICAL",
+			CheckName: "daily_loss_lock",
+			Message:   err.Error(),
+			Symbol:    ctx.Symbol,
+			Timestamp: time.Now().UnixMilli(),
+		}
+		m.recordRiskEvent(alert)
+		return err
+	}
 
 	// Populate fields managed by the manager itself so standalone check
 	// functions see the current runtime state.

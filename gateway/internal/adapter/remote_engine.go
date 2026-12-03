@@ -239,7 +239,7 @@ func (e *RemoteEngine) SubmitOrder(side, orderType string, price, quantity float
 	for i, trade := range resp.Trades {
 		trades[i] = map[string]any{
 			"id":            trade.Id,
-			"buy_order_id": trade.BuyOrderId,
+			"buy_order_id":  trade.BuyOrderId,
 			"sell_order_id": trade.SellOrderId,
 			"price":         trade.Price,
 			"quantity":      trade.Quantity,
@@ -278,8 +278,8 @@ func (e *RemoteEngine) CancelOrder(orderID uint64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	resp, err := e.client.CancelOrder(ctx, &matchingpb.CancelOrderRequest{
-		Symbol:   e.symbol,
-		OrderId:  orderID,
+		Symbol:  e.symbol,
+		OrderId: orderID,
 	})
 	if err != nil {
 		return fmt.Errorf("cancel order from matching service: %w", err)
@@ -347,7 +347,7 @@ func (e *RemoteEngine) GetTrades(limit int) ([]map[string]any, error) {
 	for i, trade := range resp.Trades {
 		trades[i] = map[string]any{
 			"id":            trade.Id,
-			"buy_order_id": trade.BuyOrderId,
+			"buy_order_id":  trade.BuyOrderId,
 			"sell_order_id": trade.SellOrderId,
 			"price":         trade.Price,
 			"quantity":      trade.Quantity,

@@ -79,6 +79,13 @@ func newVaultResolved() *CredentialVault {
 	if err := v.LoadFromFile(VaultFilePath); err != nil && !os.IsNotExist(err) {
 		log.Printf("[vault] 加载保险库文件失败（可能是密钥变化）: %v", err)
 	}
+	if db != nil {
+		if ok, err := v.LoadFromDB(); err != nil {
+			log.Printf("[vault] 从 PostgreSQL 载入凭证失败: %v", err)
+		} else if ok {
+			log.Printf("[vault] 凭证已从 PostgreSQL 载入")
+		}
+	}
 	return v
 }
 
@@ -224,6 +231,9 @@ func MigrateVaultKeyToEnv() (int, error) {
 	if len(migrated) > 0 {
 		if err := v.SaveToFile(VaultFilePath); err != nil {
 			return 0, fmt.Errorf("vault re-encrypt persist: %w", err)
+		}
+		if err := v.SaveToDB(); err != nil {
+			return 0, fmt.Errorf("vault re-encrypt persist db: %w", err)
 		}
 		log.Printf("[vault] 密钥轮换：已用旧本机密钥解密并以 VAULT_MASTER_KEY 重加密 %d 条凭证: %v", len(migrated), migrated)
 	}

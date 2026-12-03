@@ -149,7 +149,7 @@ func parseBitgetSymbols(body []byte) (map[string]*LotFilters, error) {
 			QuantityPlace  json.RawMessage `json:"quantityPlace"` // 现货数量小数位
 			SizePlace      json.RawMessage `json:"sizePlace"`     // 合约数量小数位
 			PricePlace     json.RawMessage `json:"pricePlace"`
-			PriceEndStep   json.RawMessage `json:"priceEndStep"` // 合约价格步进倍数（缺省 1）
+			PriceEndStep   json.RawMessage `json:"priceEndStep"`   // 合约价格步进倍数（缺省 1）
 			MinTradeAmount string          `json:"minTradeAmount"` // 现货最小数量
 			MaxTradeAmount string          `json:"maxTradeAmount"`
 			MinTradeNum    string          `json:"minTradeNum"` // 合约最小数量

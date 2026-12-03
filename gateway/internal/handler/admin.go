@@ -57,20 +57,20 @@ func EnhancedAdminStats(c *gin.Context) {
 			"normal": totalUsers - adminCount,
 		},
 		"system": gin.H{
-			"goroutines":    runtime.NumGoroutine(),
-			"heap_alloc_mb": float64(mem.HeapAlloc) / 1024 / 1024,
-			"heap_sys_mb":   float64(mem.HeapSys) / 1024 / 1024,
-			"num_gc":        mem.NumGC,
+			"goroutines":     runtime.NumGoroutine(),
+			"heap_alloc_mb":  float64(mem.HeapAlloc) / 1024 / 1024,
+			"heap_sys_mb":    float64(mem.HeapSys) / 1024 / 1024,
+			"num_gc":         mem.NumGC,
 			"uptime_seconds": int(time.Since(serverStartTime).Seconds()),
-			"go_version":    runtime.Version(),
-			"num_cpu":       runtime.NumCPU(),
+			"go_version":     runtime.Version(),
+			"num_cpu":        runtime.NumCPU(),
 		},
 		"trading": gin.H{
-			"total_orders":      totalOrders,
-			"pending_orders":    pendingOrders,
-			"total_trades":      totalTrades,
-			"total_strategies":  totalStrategies,
-			"active_strategies": activeStrategies,
+			"total_orders":         totalOrders,
+			"pending_orders":       pendingOrders,
+			"total_trades":         totalTrades,
+			"total_strategies":     totalStrategies,
+			"active_strategies":    activeStrategies,
 			"unread_notifications": unreadNotifs,
 		},
 		"risk_events": riskEvents,
@@ -100,10 +100,10 @@ func AdminAuditLog(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"logs":    entries,
-		"total":   total,
-		"limit":   limit,
-		"offset":  offset,
+		"logs":   entries,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
 	})
 }
 
@@ -186,9 +186,9 @@ func AdminRecentActivity(c *gin.Context) {
 	riskEvents := store.GetRecentRiskEvents(5)
 	for _, e := range riskEvents {
 		activities = append(activities, map[string]any{
-			"type":    "risk",
-			"message": e["message"],
-			"level":   e["level"],
+			"type":      "risk",
+			"message":   e["message"],
+			"level":     e["level"],
 			"timestamp": e["timestamp"],
 		})
 	}
@@ -197,8 +197,8 @@ func AdminRecentActivity(c *gin.Context) {
 	auditLogs := store.GetAuditLog(5, 0)
 	for _, a := range auditLogs {
 		activities = append(activities, map[string]any{
-			"type":    "audit",
-			"message": a["action"].(string),
+			"type":      "audit",
+			"message":   a["action"].(string),
 			"timestamp": a["created_at"],
 		})
 	}

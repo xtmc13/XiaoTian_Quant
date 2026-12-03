@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/xiaotian-quant/gateway/internal/agentsub"
 	"github.com/gin-gonic/gin"
+	"github.com/xiaotian-quant/gateway/internal/agentsub"
 	"github.com/xiaotian-quant/gateway/internal/middleware"
 )
 

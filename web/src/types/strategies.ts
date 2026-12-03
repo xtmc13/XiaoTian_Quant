@@ -45,6 +45,21 @@ export interface StrategyItem {
   liquidation_price?: number
   /** 上述费用与风控字段的来源/口径说明，由 gateway 透出。 */
   risk_data_source?: string
+  /** ── 交易所口径（全仓 cross，2026-12-01 接入 /fapi/v2/account + positionRisk）── */
+  account_equity?: number
+  account_wallet_balance?: number
+  account_available_balance?: number
+  account_initial_margin?: number
+  account_maint_margin?: number
+  account_margin_ratio?: number
+  /** 真实保证金占用率（初始保证金 ÷ 账户权益 × 100）。 */
+  margin_usage_pct?: number
+  /** 真实强平距离（|强平价 − 标记价| ÷ 标记价 × 100）。 */
+  dist_to_liq_pct?: number
+  /** liquidation_price 的来源："exchange" 为交易所实时值，缺省为按配置推算。 */
+  liquidation_price_source?: string
+  /** 交易所快照时刻（RFC3339）。 */
+  risk_snapshot_at?: string
   leverage?: number
   timeframe?: string
   trade_direction?: 'long' | 'short' | 'both' | 'dual'
@@ -238,6 +253,9 @@ export interface BacktestRequest {
   stop_loss_amount?: number
   stop_loss_price?: number
   first_order_price?: number
+  entry_pullback_enabled?: boolean
+  entry_pullback_ratio?: number
+  entry_pullback_timeout_sec?: number
   add_positions?: AddPositionItem[]
   moving_take_profit_tiers?: MovingTPTier[]
   stop_loss_type?: 'ratio' | 'amount' | 'price'

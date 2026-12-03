@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/xiaotian-quant/gateway/internal/dipbot"
 	"github.com/xiaotian-quant/gateway/internal/pairlist"
 	"github.com/xiaotian-quant/gateway/internal/store"
 )
@@ -28,6 +30,46 @@ type pairlistConfigBody struct {
 		Name   string         `json:"name"`
 		Params map[string]any `json:"params"`
 	} `json:"filters"`
+}
+
+// pairlistAppliedBody 记住最近一次生效的配置体（含 params），
+// 供 /api/pairlist/config 回填给前端——否则页面只能拿到组件名，参数全丢。
+var pairlistAppliedBody *pairlistConfigBody
+
+// componentOut 是前端 PairlistConfig 需要的 {name, params} 结构。
+type componentOut struct {
+	Name   string         `json:"name"`
+	Params map[string]any `json:"params"`
+}
+
+func (b *pairlistConfigBody) producersOut() []componentOut {
+	out := make([]componentOut, 0)
+	if b == nil {
+		return out
+	}
+	for _, p := range b.Producers {
+		params := p.Params
+		if params == nil {
+			params = map[string]any{}
+		}
+		out = append(out, componentOut{Name: p.Name, Params: params})
+	}
+	return out
+}
+
+func (b *pairlistConfigBody) filtersOut() []componentOut {
+	out := make([]componentOut, 0)
+	if b == nil {
+		return out
+	}
+	for _, f := range b.Filters {
+		params := f.Params
+		if params == nil {
+			params = map[string]any{}
+		}
+		out = append(out, componentOut{Name: f.Name, Params: params})
+	}
+	return out
 }
 
 // buildManagerFromConfig 按配置体重建 manager（producer/filter 均经包工厂构建并接线生产数据源）。
@@ -60,6 +102,8 @@ func applyPairlistConfig(body *pairlistConfigBody) error {
 	}
 	pairlist.WireManager(m, pairlistSourceDeps)
 	PairlistManager = m
+	b := *body
+	pairlistAppliedBody = &b
 	return nil
 }
 
@@ -77,6 +121,19 @@ func init() {
 	// 默认注册成交量配对列表 producer，保证 /api/pairlist/whitelist 开箱即用
 	// （对齐 freqtrade 默认 VolumePairList 行为）。用户保存配置后会整体重建 manager。
 	applyDefaultPairlistConfig()
+	// 现货抄底机器人直接吃这份名单（每次读全局 manager，配置重建后自动跟随）
+	dipbot.PairRefresh = func() ([]string, error) {
+		if PairlistManager == nil {
+			return nil, nil
+		}
+		return PairlistManager.Refresh("binance", "USDT")
+	}
+	dipbot.PairSource = func() ([]string, error) {
+		if PairlistManager == nil {
+			return nil, nil
+		}
+		return PairlistManager.Whitelist("binance", "USDT")
+	}
 }
 
 // RestorePairlistConfig 在 store.InitDB() 之后调用：加载 DB 持久化的用户配置并
@@ -124,12 +181,15 @@ func GetPairlistWhitelist(c *gin.Context) {
 		return
 	}
 
+	last := PairlistManager.LastUpdate()
 	c.JSON(http.StatusOK, gin.H{
-		"exchange":    exchange,
-		"quote_asset": quoteAsset,
-		"pairs":       result,
-		"count":       len(result),
-		"last_update": PairlistManager.LastUpdate(),
+		"exchange":     exchange,
+		"quote_asset":  quoteAsset,
+		"whitelist":    result, // 前端 PairlistWhitelist 用这个键
+		"pairs":        result,
+		"count":        len(result),
+		"last_update":  last,
+		"generated_at": last.Format(time.RFC3339),
 	})
 }
 
@@ -155,12 +215,15 @@ func RefreshPairlist(c *gin.Context) {
 		return
 	}
 
+	now := time.Now()
 	c.JSON(http.StatusOK, gin.H{
-		"exchange":    exchange,
-		"quote_asset": quoteAsset,
-		"pairs":       result,
-		"count":       len(result),
-		"refreshed":   true,
+		"exchange":     exchange,
+		"quote_asset":  quoteAsset,
+		"whitelist":    result,
+		"pairs":        result,
+		"count":        len(result),
+		"refreshed":    true,
+		"generated_at": now.Format(time.RFC3339),
 	})
 }
 
@@ -172,10 +235,12 @@ func GetPairlistConfig(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"producers":   PairlistManager.Producers(),
-		"filters":     PairlistManager.Filters(),
-		"cached":      PairlistManager.Cached(),
-		"last_update": PairlistManager.LastUpdate(),
+		"producers":      pairlistAppliedBody.producersOut(),
+		"filters":        pairlistAppliedBody.filtersOut(),
+		"producer_names": PairlistManager.Producers(),
+		"filter_names":   PairlistManager.Filters(),
+		"cached":         PairlistManager.Cached(),
+		"last_update":    PairlistManager.LastUpdate(),
 	})
 }
 

@@ -59,6 +59,9 @@ type Request struct {
 	// ── A2.2 limit-then-market ──
 	// LimitTimeoutMs > 0 时启用：限价单超时未完全成交则撤剩余并市价补单。
 	LimitTimeoutMs int64 `json:"limit_timeout_ms,omitempty"`
+	// NoMarketFallback=true：限价超时只撤单、不市价补。回踩挂单模式用它——
+	// 没等到回踩就放弃这次信号，绝不追价（追价等于把 maker 变 taker）。
+	NoMarketFallback bool `json:"no_market_fallback,omitempty"`
 }
 
 func (r *Request) Validate() error {

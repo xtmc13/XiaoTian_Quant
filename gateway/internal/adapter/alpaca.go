@@ -24,18 +24,18 @@ const (
 // AlpacaAdapter provides US stock/ETF trading via Alpaca Markets.
 // Supports: stocks, ETFs, fractional shares, paper trading.
 type AlpacaAdapter struct {
-	apiKey    string
-	secretKey string
-	paper     bool
+	apiKey     string
+	secretKey  string
+	paper      bool
 	httpClient *http.Client
-	mu        sync.RWMutex
+	mu         sync.RWMutex
 
-	streamHub     *exchange.StreamHub
-	wsConnected   bool
-	onTicker      func(tick model.Tick)
-	onOrderBook   func(ob model.OrderBookData)
-	onTrade       func(trade model.TradeData)
-	onKline       func(bar model.Bar)
+	streamHub   *exchange.StreamHub
+	wsConnected bool
+	onTicker    func(tick model.Tick)
+	onOrderBook func(ob model.OrderBookData)
+	onTrade     func(trade model.TradeData)
+	onKline     func(bar model.Bar)
 
 	orders    map[string]map[string]any
 	positions map[string]map[string]any
@@ -60,7 +60,7 @@ func (a *AlpacaAdapter) Name() string {
 	return "alpaca"
 }
 
-func (a *AlpacaAdapter) Start() error  { return nil }
+func (a *AlpacaAdapter) Start() error { return nil }
 
 func (a *AlpacaAdapter) baseURL() string {
 	// ALPACA_REST_URL 是测试/自托管逃生门（与 Binance 的 BINANCE_REST_URL 同模式）。
@@ -290,11 +290,11 @@ func (a *AlpacaAdapter) GetKlines(symbol, interval string, limit int) ([][]any, 
 		bar, _ := b.(map[string]any)
 		klines = append(klines, []any{
 			parseTime(bar["t"]), // timestamp
-			bar["o"],             // open
-			bar["h"],             // high
-			bar["l"],             // low
-			bar["c"],             // close
-			bar["v"],             // volume
+			bar["o"],            // open
+			bar["h"],            // high
+			bar["l"],            // low
+			bar["c"],            // close
+			bar["v"],            // volume
 		})
 	}
 	return klines, nil

@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/xiaotian-quant/gateway/internal/dipbot"
 	"github.com/xiaotian-quant/gateway/internal/metrics"
 	"github.com/xiaotian-quant/gateway/internal/portfolio"
 	"github.com/xiaotian-quant/gateway/internal/store"
@@ -35,6 +36,9 @@ func StartBackgroundTasks() {
 	// ── AI 机器人信号扫描 worker（按用户配置的 scan_interval 轮询 watchlist，
 	//    fast/deep 决策落 xt_ai_signals 表；enabled=false 不扫）──
 	go StartAIRobotScanWorker()
+
+	// ── 现货抄底机器人引擎（30s 对账/持仓管理，按配置 scan_interval 找机会）──
+	go dipbot.Start()
 
 	// ── Billing 订单核验器（30s 轮询 pending/confirming/failed 订单）──
 	go StartBillingVerifier()
